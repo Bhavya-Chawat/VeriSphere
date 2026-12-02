@@ -2,7 +2,8 @@
  * @file use-store.ts
  * @package apps/web
  * @purpose Global Zustand store caching dashboard jobs, batches, and UI filters
- *          so navigating between tabs renders instantly (0ms) with stale-while-revalidate.
+ *          scoped strictly by the logged-in user's email so switching accounts never
+ *          leaks another user's cached verifications.
  */
 
 import { create } from "zustand";
@@ -24,9 +25,10 @@ interface VerisphereState {
   candidates: Candidate[];
   activeJob: VerificationJob | null;
 
-  // Instant dashboard cache across route transitions
+  // Instant dashboard cache across route transitions (scoped per account email)
   dashboardJobs: any[];
   dashboardBatches: CachedBatchSummary[];
+  dashboardOwnerEmail: string | null;
   dashboardLoaded: boolean;
   dashboardLastFetchedAt: number;
 
@@ -37,7 +39,12 @@ interface VerisphereState {
   // Actions
   setCandidates: (candidates: Candidate[]) => void;
   setActiveJob: (job: VerificationJob | null) => void;
-  setDashboardData: (jobs: any[], batches: CachedBatchSummary[]) => void;
+  setDashboardData: (
+    jobs: any[],
+    batches: CachedBatchSummary[],
+    ownerEmail: string | null
+  ) => void;
+  clearDashboardData: () => void;
   setSearchQuery: (query: string) => void;
   setStatusFilter: (filter: string) => void;
   resetFilters: () => void;
@@ -48,6 +55,7 @@ export const useVerisphereStore = create<VerisphereState>((set) => ({
   activeJob: null,
   dashboardJobs: [],
   dashboardBatches: [],
+  dashboardOwnerEmail: null,
   dashboardLoaded: false,
   dashboardLastFetchedAt: 0,
   searchQuery: "",
@@ -55,12 +63,21 @@ export const useVerisphereStore = create<VerisphereState>((set) => ({
 
   setCandidates: (candidates) => set({ candidates }),
   setActiveJob: (activeJob) => set({ activeJob }),
-  setDashboardData: (dashboardJobs, dashboardBatches) =>
+  setDashboardData: (dashboardJobs, dashboardBatches, ownerEmail) =>
     set({
       dashboardJobs,
       dashboardBatches,
+      dashboardOwnerEmail: ownerEmail ? ownerEmail.trim().toLowerCase() : null,
       dashboardLoaded: true,
       dashboardLastFetchedAt: Date.now(),
+    }),
+  clearDashboardData: () =>
+    set({
+      dashboardJobs: [],
+      dashboardBatches: [],
+      dashboardOwnerEmail: null,
+      dashboardLoaded: false,
+      dashboardLastFetchedAt: 0,
     }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setStatusFilter: (statusFilter) => set({ statusFilter }),

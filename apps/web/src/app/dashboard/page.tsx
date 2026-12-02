@@ -117,27 +117,34 @@ function DashboardContent() {
   const { user, effectiveRole, loading: authLoading } = useAuth();
   const isOrg = effectiveRole === "org" || effectiveRole === "admin";
 
-  // Instant cache from Zustand (0ms render on tab switches)
+  // Instant cache from Zustand (0ms render on tab switches, strictly scoped per user email)
   const {
     dashboardJobs,
     dashboardBatches,
+    dashboardOwnerEmail,
     dashboardLoaded,
     dashboardLastFetchedAt,
     setDashboardData,
+    clearDashboardData,
   } = useVerisphereStore();
+
+  const currentUserEmail = user?.email ? user.email.trim().toLowerCase() : null;
+  const cacheMatchesUser = Boolean(
+    dashboardLoaded && currentUserEmail && dashboardOwnerEmail === currentUserEmail
+  );
 
   const [apiKey, setApiKey] = useState<string | null>(() =>
     typeof window !== "undefined" ? localStorage.getItem("verisphere_api_key") : null
   );
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(initialBatchParam);
   const [batchScopedJobs, setBatchScopedJobs] = useState<any[] | null>(null);
-  const [loading, setLoading] = useState(!dashboardLoaded);
+  const [loading, setLoading] = useState(!cacheMatchesUser);
   const [loadingBatchJobs, setLoadingBatchJobs] = useState(false);
   const [downloadingBatchId, setDownloadingBatchId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
-  const didFetchRef = useRef(false);
+  const lastFetchedEmailRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (initialBatchParam) {
@@ -145,37 +152,64 @@ function DashboardContent() {
     }
   }, [initialBatchParam]);
 
-  // Single deduplicated fetch on mount (instant render from Zustand cache + skip redundant refetch within 15s unless jobs are active)
+  // Single deduplicated fetch scoped strictly to the logged-in user's account email
   useEffect(() => {
-    const key = localStorage.getItem("verisphere_api_key");
-    if (!key && !authLoading && !user) {
+    if (authLoading) return;
+
+    if (!user?.email) {
+      clearDashboardData();
       router.push("/login");
       return;
     }
-    const effectiveKey = key || (user ? "demo-api-key-1234" : null);
-    if (!effectiveKey) return;
-    if (!key) localStorage.setItem("verisphere_api_key", effectiveKey);
-    if (apiKey !== effectiveKey) setApiKey(effectiveKey);
 
-    if (didFetchRef.current) return;
-    didFetchRef.current = true;
+    const ownerEmail = user.email.trim().toLowerCase();
+    const key = localStorage.getItem("verisphere_api_key") || "demo-api-key-1234";
+    if (!localStorage.getItem("verisphere_api_key")) {
+      localStorage.setItem("verisphere_api_key", key);
+    }
+    if (apiKey !== key) setApiKey(key);
 
-    const hasInFlightJobs = dashboardJobs.some(
-      (j) => j.status === "ANALYZING" || j.status === "QUEUED" || j.status === "DOWNLOADING"
-    );
+    // If cached data belongs to a different account, clear it immediately
+    if (dashboardOwnerEmail && dashboardOwnerEmail !== ownerEmail) {
+      clearDashboardData();
+      setBatchScopedJobs(null);
+      setSelectedBatchId(null);
+      lastFetchedEmailRef.current = null;
+    }
+
+    if (lastFetchedEmailRef.current === ownerEmail) return;
+
+    const hasInFlightJobs =
+      dashboardOwnerEmail === ownerEmail &&
+      dashboardJobs.some(
+        (j) => j.status === "ANALYZING" || j.status === "QUEUED" || j.status === "DOWNLOADING"
+      );
     const cacheFresh =
-      dashboardLoaded && !hasInFlightJobs && Date.now() - dashboardLastFetchedAt < 15_000;
+      dashboardLoaded &&
+      dashboardOwnerEmail === ownerEmail &&
+      !hasInFlightJobs &&
+      Date.now() - dashboardLastFetchedAt < 15_000;
     if (cacheFresh) {
+      lastFetchedEmailRef.current = ownerEmail;
       setLoading(false);
       return;
     }
 
+    lastFetchedEmailRef.current = ownerEmail;
+    setLoading(dashboardOwnerEmail !== ownerEmail || !dashboardLoaded);
+
+    const reqHeaders = {
+      "x-api-key": key,
+      "x-user-email": ownerEmail,
+    };
+    const qs = `ownerEmail=${encodeURIComponent(ownerEmail)}`;
+
     Promise.all([
-      fetch("http://localhost:4000/api/verification/dashboard", {
-        headers: { "x-api-key": effectiveKey },
+      fetch(`http://localhost:4000/api/verification/dashboard?${qs}`, {
+        headers: reqHeaders,
       }).then((r) => r.json()),
-      fetch("http://localhost:4000/api/verification/batches", {
-        headers: { "x-api-key": effectiveKey },
+      fetch(`http://localhost:4000/api/verification/batches?${qs}`, {
+        headers: reqHeaders,
       })
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => []),
@@ -183,7 +217,7 @@ function DashboardContent() {
       .then(([jobsData, batchesData]) => {
         const list = Array.isArray(jobsData) ? jobsData : [];
         const batchList: CachedBatchSummary[] = Array.isArray(batchesData) ? batchesData : [];
-        setDashboardData(list, batchList);
+        setDashboardData(list, batchList, ownerEmail);
         setLoading(false);
       })
       .catch(() => setLoading(false));
@@ -193,14 +227,16 @@ function DashboardContent() {
     user,
     apiKey,
     dashboardLoaded,
+    dashboardOwnerEmail,
     dashboardLastFetchedAt,
     dashboardJobs,
     setDashboardData,
+    clearDashboardData,
   ]);
 
-  // Fetch exact batch records when a specific batch card is selected
+  // Fetch exact batch records when a specific batch card is selected (scoped to current user)
   useEffect(() => {
-    if (!apiKey) return;
+    if (!apiKey || !currentUserEmail) return;
     if (!selectedBatchId) {
       setBatchScopedJobs(null);
       return;
@@ -212,8 +248,15 @@ function DashboardContent() {
 
     setLoadingBatchJobs(localFiltered.length === 0);
     fetch(
-      `http://localhost:4000/api/verification/dashboard?batchId=${encodeURIComponent(selectedBatchId)}`,
-      { headers: { "x-api-key": apiKey } }
+      `http://localhost:4000/api/verification/dashboard?batchId=${encodeURIComponent(
+        selectedBatchId
+      )}&ownerEmail=${encodeURIComponent(currentUserEmail)}`,
+      {
+        headers: {
+          "x-api-key": apiKey,
+          "x-user-email": currentUserEmail,
+        },
+      }
     )
       .then((res) => res.json())
       .then((data) => {
@@ -223,7 +266,7 @@ function DashboardContent() {
         setLoadingBatchJobs(false);
       })
       .catch(() => setLoadingBatchJobs(false));
-  }, [selectedBatchId, apiKey]);
+  }, [selectedBatchId, apiKey, currentUserEmail]);
 
   const handleDownloadBatchSummary = async (batchId: string) => {
     if (!apiKey) return;
@@ -254,8 +297,8 @@ function DashboardContent() {
     }
   };
 
-  const allJobs = dashboardJobs;
-  const batches = dashboardBatches;
+  const allJobs = cacheMatchesUser ? dashboardJobs : [];
+  const batches = cacheMatchesUser ? dashboardBatches : [];
   const displayedJobs = selectedBatchId ? batchScopedJobs ?? [] : allJobs;
 
   const filtered = displayedJobs.filter((job) => {

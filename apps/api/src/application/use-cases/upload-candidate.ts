@@ -55,9 +55,10 @@ export class UploadCandidateUseCase {
       githubUrl: request.githubUrl
     });
 
-    // 3. Create job queue entry in DB (optionally linked to a normalized VerificationBatch)
+    // 3. Create job queue entry in DB (linked to ownerEmail & optional VerificationBatch)
     const batchId = (request as any).batchId as string | undefined;
-    const job = await (this.jobRepo as any).create(candidate.id, batchId);
+    const ownerEmail = (request as any).ownerEmail as string | undefined;
+    const job = await (this.jobRepo as any).create(candidate.id, batchId, ownerEmail);
 
     // 4. Trigger asynchronous engine pipeline (non-blocking)
     await this.orchestrator.triggerVerification(

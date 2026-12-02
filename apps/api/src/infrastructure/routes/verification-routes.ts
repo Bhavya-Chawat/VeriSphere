@@ -48,6 +48,21 @@ function normalizeGithubUrl(rawUsername?: string, rawUrl?: string): string | und
   return `https://github.com/${username}`;
 }
 
+function extractOwnerEmail(req: Request): string | null {
+  const candidates = [
+    req.body?.ownerEmail,
+    req.body?.orgEmail,
+    req.query?.ownerEmail,
+    req.headers["x-user-email"],
+  ];
+  for (const val of candidates) {
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().toLowerCase();
+    }
+  }
+  return null;
+}
+
 export function createVerificationRouter(
   uploadCandidateUseCase: UploadCandidateUseCase,
   jobRepository: any
@@ -75,9 +90,11 @@ export function createVerificationRouter(
         }
       }
 
+      const ownerEmail = extractOwnerEmail(req);
       const candidateData = {
         ...req.body,
         githubUrl,
+        ownerEmail: ownerEmail || undefined,
         resumeFileUrl: "",
         resumeBuffer: req.file ? req.file.buffer : undefined,
         certificateUrls: [],
@@ -107,10 +124,7 @@ export function createVerificationRouter(
           throw new ValidationError("Please upload at least one PDF resume for batch verification.");
         }
 
-        const orgEmail =
-          typeof req.body.orgEmail === "string" && req.body.orgEmail.trim()
-            ? req.body.orgEmail.trim().toLowerCase()
-            : null;
+        const orgEmail = extractOwnerEmail(req);
         const label =
           typeof req.body.label === "string" && req.body.label.trim()
             ? req.body.label.trim().slice(0, 120)
@@ -173,6 +187,7 @@ export function createVerificationRouter(
               certificateUrls: [],
               certificateAnalyses: [],
               batchId: batch.id,
+              ownerEmail: orgEmail || undefined,
             } as any);
 
             createdJobs.push({
@@ -222,11 +237,13 @@ export function createVerificationRouter(
 
   /**
    * GET /api/verification/batches
-   * Returns all normalized VerificationBatch records with dynamically computed counts.
+   * Returns normalized VerificationBatch records scoped to the logged-in user's account.
    */
   router.get("/batches", async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const ownerEmail = extractOwnerEmail(req);
       const batches = await prisma.verificationBatch.findMany({
+        where: ownerEmail ? { orgEmail: ownerEmail } : undefined,
         orderBy: { createdAt: "desc" },
         include: {
           jobs: {
@@ -695,9 +712,14 @@ export function createVerificationRouter(
         typeof req.query.batchId === "string" && req.query.batchId.trim()
           ? req.query.batchId.trim()
           : undefined;
+      const ownerEmail = extractOwnerEmail(req);
+
+      const whereClause: Record<string, any> = {};
+      if (batchId) whereClause.batchId = batchId;
+      if (ownerEmail) whereClause.ownerEmail = ownerEmail;
 
       const jobs = await prisma.verificationJob.findMany({
-        where: batchId ? { batchId } : undefined,
+        where: Object.keys(whereClause).length > 0 ? whereClause : undefined,
         orderBy: { startedAt: "desc" },
         take: batchId ? 200 : 100,
         select: {

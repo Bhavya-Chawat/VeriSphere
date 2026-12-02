@@ -102,11 +102,16 @@ const mockJobRepo = {
     });
     return mapRelationalJobToLegacyShape(job);
   },
-  create: async (cId: string, batchId?: string) => {
+  create: async (cId: string, batchId?: string, ownerEmail?: string) => {
+    const cleanOwner =
+      typeof ownerEmail === "string" && ownerEmail.trim()
+        ? ownerEmail.trim().toLowerCase()
+        : null;
     const job = await prisma.verificationJob.create({
       data: {
         candidateId: cId,
         batchId: batchId || null,
+        ownerEmail: cleanOwner,
         status: "QUEUED",
       },
     });

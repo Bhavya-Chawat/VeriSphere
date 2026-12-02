@@ -13,6 +13,7 @@ import {
   isSupabaseConfigured,
 } from "@/lib/supabase/client";
 import type { DemoTransaction } from "@/components/ui/PaymentGatewayModal";
+import { useVerisphereStore } from "@/hooks/use-store";
 
 export type PlanId = "starter" | "pro" | "enterprise" | "admin";
 
@@ -307,10 +308,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!sbUser) {
         setUser(null);
         setAdminViewAs("admin");
+        useVerisphereStore.getState().clearDashboardData();
         loadBillingForUser(undefined, "individual");
         return;
       }
       const mapped = mapSupabaseUser(sbUser);
+      const cachedOwner = useVerisphereStore.getState().dashboardOwnerEmail;
+      if (cachedOwner && cachedOwner !== mapped.email) {
+        useVerisphereStore.getState().clearDashboardData();
+      }
       setUser(mapped);
       if (mapped.accountType === "admin") {
         setAdminViewAs("admin");
@@ -381,6 +387,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     setAdminViewAs("admin");
+    useVerisphereStore.getState().clearDashboardData();
     loadBillingForUser(undefined, "individual");
   }, [loadBillingForUser]);
 

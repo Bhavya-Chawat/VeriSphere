@@ -74,25 +74,25 @@ export function Navbar() {
           : "border-[var(--border)]"
       }`}
     >
-      <div className="w-full max-w-[1280px] mx-auto px-8 flex items-center justify-between">
+      <div className="w-full max-w-[1320px] mx-auto px-6 flex items-center justify-between gap-4">
         
         {/* Left Section: Logo & Subtitle */}
-        <Link href="/" prefetch={true} className="flex items-center gap-3 select-none group">
-          <div className="w-12 h-12 rounded-xl overflow-hidden flex items-center justify-center shadow-sm border border-[var(--border)] relative bg-white shrink-0 transition-transform duration-200 group-hover:scale-105">
-            <Image src="/logo.png" alt="VeriSphere Logo" width={48} height={48} className="object-contain w-full h-full scale-[2.2]" />
+        <Link href="/" prefetch={true} className="flex items-center gap-3 select-none group shrink-0">
+          <div className="w-11 h-11 rounded-xl overflow-hidden flex items-center justify-center shadow-sm border border-[var(--border)] relative bg-white shrink-0 transition-transform duration-200 group-hover:scale-105">
+            <Image src="/logo.png" alt="VeriSphere Logo" width={44} height={44} className="object-contain w-full h-full scale-[2.2]" />
           </div>
-          <div className="flex flex-col">
+          <div className="flex flex-col shrink-0">
             <div className="flex items-baseline leading-none">
-              <span className="font-heading font-bold text-2xl text-[var(--brand-navy)] tracking-tight group-hover:text-[var(--brand-blue)] transition-colors duration-200">VeriSphere</span>
+              <span className="font-heading font-bold text-xl text-[var(--brand-navy)] tracking-tight group-hover:text-[var(--brand-blue)] transition-colors duration-200 whitespace-nowrap">VeriSphere</span>
             </div>
-            <span className="text-[11px] font-heading font-medium text-[var(--text-tertiary)] mt-1 tracking-wide uppercase">
+            <span className="text-[10px] font-heading font-medium text-[var(--text-tertiary)] mt-1 tracking-wide uppercase whitespace-nowrap">
               Candidate Verification Intelligence
             </span>
           </div>
         </Link>
 
         {/* Center Navigation */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           {navLinks.map((link) => {
             const active = isLinkActive(link.href);
 
@@ -101,7 +101,7 @@ export function Navbar() {
                 key={link.name}
                 href={link.href}
                 prefetch={true}
-                className={`relative px-4 py-2 text-[14px] font-heading rounded-full transition-colors duration-150 ${
+                className={`relative px-3.5 py-2 text-[14px] font-heading rounded-full whitespace-nowrap shrink-0 transition-colors duration-150 ${
                   active
                     ? "text-[var(--brand-blue)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] font-medium"
@@ -111,7 +111,7 @@ export function Navbar() {
 
                 {/* Active indicator */}
                 {active && (
-                  <span className="absolute bottom-[-16px] left-4 right-4 h-[3px] bg-[var(--brand-blue)] rounded-t-full z-10" />
+                  <span className="absolute bottom-[-16px] left-3.5 right-3.5 h-[3px] bg-[var(--brand-blue)] rounded-t-full z-10" />
                 )}
               </Link>
             );
@@ -119,7 +119,7 @@ export function Navbar() {
         </div>
 
         {/* Right Section: CTA & Theme Toggle */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
           {/* Theme Toggle with icon flip animation */}
           <motion.button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -176,11 +176,11 @@ export function Navbar() {
                     {user.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
-                <div className="hidden xl:flex flex-col text-left leading-tight">
-                  <span className="text-xs font-semibold text-[var(--text-primary)] max-w-[110px] truncate">
+                <div className="hidden xl:flex flex-col text-left leading-tight max-w-[125px]">
+                  <span className="text-xs font-semibold text-[var(--text-primary)] truncate whitespace-nowrap">
                     {user.name}
                   </span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--brand-blue)]">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--brand-blue)] truncate whitespace-nowrap">
                     {user.accountType === "admin"
                       ? "ADMIN · UNLIMITED"
                       : `${user.accountType === "org" ? "ORG" : "IND"} · ${billing.planName}`}
@@ -261,13 +261,15 @@ export function Navbar() {
             whileHover={{ scale: 1.04, y: -2, boxShadow: "var(--shadow-sm)" }}
             whileTap={{ scale: 0.95, y: 0 }}
             transition={{ type: "spring", stiffness: 400, damping: 15 }}
+            className="shrink-0"
           >
             <Link
               href="/verify"
-              className="inline-flex items-center gap-1.5 bg-[var(--brand-blue)] text-white text-sm font-semibold px-4 py-2.5 rounded-xl hover:bg-blue-700 transition-colors duration-150"
+              prefetch={true}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[var(--brand-blue)] text-white text-sm font-semibold px-4 py-2.5 rounded-xl hover:bg-blue-700 transition-colors duration-150"
             >
               <span>New Verification</span>
-              <ArrowRight size={15} strokeWidth={2.5} />
+              <ArrowRight size={15} strokeWidth={2.5} className="shrink-0" />
             </Link>
           </motion.div>
         </div>

@@ -148,6 +148,7 @@ model VerificationJob {
   id                  String             @id @default(uuid())
   candidateId         String
   batchId             String?
+  ownerEmail          String?
   status              JobStatus          @default(QUEUED)
   startedAt           DateTime           @default(now())
   completedAt         DateTime?
@@ -164,6 +165,7 @@ model VerificationJob {
 
   @@index([candidateId])
   @@index([batchId])
+  @@index([ownerEmail])
   @@index([status])
   @@index([status, createdAt])
 }

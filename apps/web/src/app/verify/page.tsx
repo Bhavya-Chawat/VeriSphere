@@ -27,6 +27,7 @@ import { ProcessingStage } from "@/components/ui/ProcessingStage";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
+import { useVerisphereStore } from "@/hooks/use-store";
 
 const steps = ["Upload", "Processing", "Report"] as const;
 
@@ -257,6 +258,9 @@ export default function VerifyPage() {
         formData.append("institutionalEmail", institutionalEmail.trim());
       }
       formData.append("githubUsername", githubUsername);
+      if (user?.email) {
+        formData.append("ownerEmail", user.email);
+      }
       if (resumeFiles.length > 0) {
         formData.append("resumeFile", resumeFiles[0]);
       }
@@ -266,7 +270,10 @@ export default function VerifyPage() {
 
       const res = await fetch("http://localhost:4000/api/verification/intake", {
         method: "POST",
-        headers: { "x-api-key": apiKey || "" },
+        headers: {
+          "x-api-key": apiKey || "",
+          ...(user?.email ? { "x-user-email": user.email } : {}),
+        },
         body: formData,
       });
 
@@ -278,6 +285,8 @@ export default function VerifyPage() {
         } catch {}
         throw new Error(intakeError);
       }
+
+      useVerisphereStore.getState().clearDashboardData();
 
       const data = await res.json();
       const jobId = data.jobId;
@@ -373,6 +382,7 @@ export default function VerifyPage() {
       }
       if (user?.email) {
         formData.append("orgEmail", user.email);
+        formData.append("ownerEmail", user.email);
       }
       if (batchLabel.trim()) {
         formData.append("label", batchLabel.trim());
@@ -380,7 +390,10 @@ export default function VerifyPage() {
 
       const res = await fetch("http://localhost:4000/api/verification/intake/bulk", {
         method: "POST",
-        headers: { "x-api-key": apiKey || "" },
+        headers: {
+          "x-api-key": apiKey || "",
+          ...(user?.email ? { "x-user-email": user.email } : {}),
+        },
         body: formData,
       });
 
@@ -388,6 +401,8 @@ export default function VerifyPage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Bulk batch submission failed.");
       }
+
+      useVerisphereStore.getState().clearDashboardData();
 
       setActiveBatchId(data.batch.id);
       setBulkJobs(
