@@ -1,4 +1,6 @@
 @echo off
+setlocal
+cd /d "%~dp0"
 title VeriSphere Fast Demo Launcher
 echo =======================================================
 echo          VeriSphere Fast Production Demo Launcher
@@ -21,20 +23,20 @@ if not exist "apps\web\.next\BUILD_ID" (
         exit /b 1
     )
 ) else (
-    echo [BUILD] Pre-built production frontend found (instant tab switches enabled!).
+    echo [BUILD] Pre-built production frontend found ^(instant tab switches enabled!^).
 )
 echo.
 
-echo [1/2] Starting Backend API Server (Port 4000)...
-start "VeriSphere API" cmd /k "pnpm --filter api dev"
+echo [1/2] Starting Backend API Server ^(Port 4000^)...
+start "VeriSphere API" /D "%~dp0" cmd /k "pnpm --filter api dev"
 
-echo [2/2] Starting Frontend Next.js Server in Production Mode (Port 3000)...
-start "VeriSphere Web" cmd /k "pnpm --filter web start"
+echo [2/2] Starting Frontend Next.js Server in Production Mode ^(Port 3000^)...
+start "VeriSphere Web" /D "%~dp0" cmd /k "pnpm --filter web start"
 
 echo.
 echo -------------------------------------------------------
 echo  Both servers are starting in separate windows!
-echo  Production mode eliminates dev compilation lag (<50ms tab switches).
+echo  Production mode eliminates dev compilation lag.
 echo -------------------------------------------------------
 echo.
 echo  Frontend:  http://localhost:3000
