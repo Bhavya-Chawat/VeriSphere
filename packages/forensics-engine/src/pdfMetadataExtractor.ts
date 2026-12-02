@@ -17,6 +17,7 @@ import { PDFParse } from "pdf-parse";
 import * as crypto from "crypto";
 import { PdfMetadata } from "@verisphere/shared-types";
 
+// Strict list of consumer/manual PDF & image editing tools (excludes server-side certificate generators like MuPDF/iText/ReportLab/FPDF)
 const KNOWN_EDITOR_SIGNATURES = [
   "canva",
   "photoshop",
@@ -48,22 +49,24 @@ const KNOWN_EDITOR_SIGNATURES = [
   "pdfelement",
   "xodo",
   "kami",
-  "pdf-lib",
-  "qpdf",
-  "pypdf",
-  "pymupdf",
-  "pdftk",
-  "pdfbox",
   "camscanner",
   "libreoffice",
   "openoffice",
-  "ghostscript",
   "wps office",
   "lightpdf",
   "hipdf",
   "avepdf",
   "updf",
 ];
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesWordBoundary(text: string, token: string): boolean {
+  const re = new RegExp(`(?<![a-z0-9])${escapeRegex(token)}(?![a-z0-9])`, "i");
+  return re.test(text);
+}
 
 function parsePdfDateString(raw?: string): Date | undefined {
   if (!raw) return undefined;
@@ -230,7 +233,9 @@ export async function extractPdfMetadata(pdfBuffer: Buffer): Promise<PdfMetadata
       .join("\n")
       .toLowerCase();
 
-    const rawEditorSignatures = KNOWN_EDITOR_SIGNATURES.filter((sig) => scanText.includes(sig));
+    const rawEditorSignatures = KNOWN_EDITOR_SIGNATURES.filter((sig) =>
+      matchesWordBoundary(scanText, sig)
+    );
 
     // Merge best available metadata values
     const title = info.Title || info.title || undefined;

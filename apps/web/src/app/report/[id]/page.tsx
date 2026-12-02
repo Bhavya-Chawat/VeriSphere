@@ -586,7 +586,15 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                       "PDF Version": meta.pdfVersion ? `PDF ${meta.pdfVersion}` : "Unknown",
                       "File Size": meta.fileSize ? `${(meta.fileSize / 1024).toFixed(1)} KB` : "Unknown",
                       "PDF Revisions (%%EOF)": String(meta.eofCount ?? 1) + (meta.hasIncrementalUpdate ? " (Incremental Edit Detected!)" : " (Single Revision)"),
-                      "Trailer /ID Check": meta.trailerIdsDiffer ? "MISMATCH (Edited After Creation)" : "Consistent",
+                      "Trailer /ID Check":
+                        meta.trailerIdsDiffer &&
+                        (meta.hasIncrementalUpdate ||
+                          (Array.isArray(meta.rawEditorSignatures) && meta.rawEditorSignatures.length > 0) ||
+                          (Array.isArray(meta.suspiciousAnnotations) && meta.suspiciousAnnotations.length > 0))
+                          ? "MISMATCH (Edited After Creation)"
+                          : meta.trailerIdsDiffer
+                          ? "Template-Generated (Single Revision)"
+                          : "Consistent",
                       ...(meta.creator ? { "Creator Tool": String(meta.creator) } : {}),
                       ...(meta.producer ? { "Producer": String(meta.producer) } : {}),
                       ...(meta.xmpCreatorTool ? { "XMP Editor": String(meta.xmpCreatorTool) } : {}),
