@@ -12,10 +12,12 @@ export enum Severity {
 }
 
 export interface ForensicFinding {
+  rule?: string;
   category: "METADATA_MISMATCH" | "CLONED_REPOSITORY" | "IDENTITY_MISMATCH" | "TIMELINE_ANOMALY" | "SUSPICIOUS_PROVIDER";
   severity: Severity;
   description: string;
   evidence: string;
+  isAnomaly?: boolean;
 }
 
 export interface PdfMetadata {
@@ -29,6 +31,22 @@ export interface PdfMetadata {
   pdfVersion: string;
   sha256Hash: string;
   fileSize: number;
+
+  // Deep binary & XMP forensic fields
+  xmpCreatorTool?: string;
+  xmpProducer?: string;
+  xmpCreateDate?: Date;
+  xmpModifyDate?: Date;
+  xmpDocumentId?: string;
+  xmpInstanceId?: string;
+  xmpHistoryActions?: string[];
+  eofCount?: number;
+  hasIncrementalUpdate?: boolean;
+  trailerIdsDiffer?: boolean;
+  suspiciousAnnotations?: string[];
+  hasMultipleContentStreams?: boolean;
+  rawEditorSignatures?: string[];
+  extractedText?: string;
 }
 
 export interface CertificateAnalysisResult {

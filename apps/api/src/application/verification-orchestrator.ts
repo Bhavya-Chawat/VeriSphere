@@ -715,28 +715,60 @@ export class VerificationOrchestrator {
           console.log(`[Orchestrator] STEP 2: No GitHub URL provided, skipping.`);
         }
 
-        // --- STEP 5: Certificate scoring ---
+        // --- STEP 5: Certificate scoring + Candidate Name Cross-Check ---
         let certificateValidityScore = 100;
         let riskIndicatorsFromCerts: any[] = [];
         
         if (certificateAnalyses && certificateAnalyses.length > 0) {
           console.log(`[Orchestrator] STEP 5: Processing ${certificateAnalyses.length} certificate analyses...`);
-          const totalScore = certificateAnalyses.reduce((acc, analysis) => acc + (analysis.trustScore || 0), 0);
-          certificateValidityScore = Math.round(totalScore / certificateAnalyses.length);
-          
-          certificateAnalyses.forEach(analysis => {
-            if (analysis.findings) {
+
+          const firstLower = (candidateRecord.firstName || '').trim().toLowerCase();
+          const lastLower = (candidateRecord.lastName || '').trim().toLowerCase();
+
+          for (const analysis of certificateAnalyses) {
+            // Cross-check candidate name against extractable certificate text (if non-scanned PDF)
+            const certText = String(analysis?.metadata?.extractedText || '').toLowerCase();
+            if (certText.length >= 40 && firstLower.length >= 2) {
+              const hasFirst = certText.includes(firstLower);
+              const hasLast = lastLower.length >= 2 ? certText.includes(lastLower) : false;
+              if (!hasFirst && !hasLast) {
+                if (!Array.isArray(analysis.findings)) analysis.findings = [];
+                analysis.findings.push({
+                  rule: 'CERTIFICATE_IDENTITY_MISMATCH',
+                  category: 'IDENTITY_MISMATCH',
+                  severity: 'HIGH',
+                  isAnomaly: true,
+                  description: `Candidate name ("${candidateRecord.firstName} ${candidateRecord.lastName}") was not found in the certificate text.`,
+                  evidence: `Certificate text preview does not mention "${candidateRecord.firstName}" or "${candidateRecord.lastName}".`,
+                });
+                analysis.trustScore = Math.max(0, (typeof analysis.trustScore === 'number' ? analysis.trustScore : 100) - 30);
+              }
+            }
+
+            if (Array.isArray(analysis.findings)) {
               analysis.findings.forEach((f: any) => {
-                if (f.isAnomaly || f.severity === 'HIGH' || f.severity === 'CRITICAL') {
+                if (
+                  f.isAnomaly ||
+                  f.severity === 'MEDIUM' ||
+                  f.severity === 'HIGH' ||
+                  f.severity === 'CRITICAL'
+                ) {
                   riskIndicatorsFromCerts.push({
-                    type: 'CERTIFICATE_ANOMALY',
+                    type: f.rule || 'CERTIFICATE_ANOMALY',
                     description: f.description,
-                    level: f.severity
+                    level: f.severity || 'HIGH',
+                    evidence: f.evidence || '',
                   });
                 }
               });
             }
-          });
+          }
+
+          // Use the lowest certificate trust score if any certificate is suspicious/tampered (one forged cert shouldn't be averaged away!)
+          const scores = certificateAnalyses.map((a) => (typeof a.trustScore === 'number' ? a.trustScore : 100));
+          const minScore = Math.min(...scores);
+          const avgScore = Math.round(scores.reduce((acc, s) => acc + s, 0) / scores.length);
+          certificateValidityScore = minScore < 75 ? minScore : avgScore;
         }
 
         // Execute steps 3-7

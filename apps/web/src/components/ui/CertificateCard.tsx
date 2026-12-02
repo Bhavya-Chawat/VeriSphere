@@ -54,15 +54,20 @@ export function CertificateCard({ title, issuer, isSuspicious, metadata, finding
             <h3 className="text-xl font-bold text-[var(--text-primary)] mb-1">{title}</h3>
             <p className="text-[var(--text-secondary)]">{issuer}</p>
           </div>
-          {isSuspicious ? (
+          {displayScore !== null && displayScore < 50 ? (
             <motion.div
               className="shrink-0 flex items-center gap-2 bg-red-100 text-red-700 px-4 py-2 rounded-xl border border-red-200 font-black tracking-widest text-sm shadow-sm"
               animate={{ scale: [1, 1.02, 1] }}
               transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
             >
               <AlertTriangle size={18} strokeWidth={3} />
-              FAKE / SUSPICIOUS
+              TAMPERED / FAKE
             </motion.div>
+          ) : isSuspicious ? (
+            <div className="shrink-0 flex items-center gap-2 bg-amber-100 text-amber-800 px-4 py-2 rounded-xl border border-amber-300 font-black tracking-widest text-sm shadow-sm">
+              <AlertTriangle size={18} strokeWidth={2.5} />
+              SUSPICIOUS / EDITED
+            </div>
           ) : (
             <div className="shrink-0 flex items-center gap-2 bg-emerald-100 text-emerald-700 px-4 py-2 rounded-xl border border-emerald-200 font-black tracking-widest text-sm shadow-sm">
               <CheckCircle size={18} strokeWidth={3} />
@@ -101,16 +106,32 @@ export function CertificateCard({ title, issuer, isSuspicious, metadata, finding
             <motion.div
               key={i}
               variants={{ hidden: { opacity: 0, x: -8 }, visible: { opacity: 1, x: 0, transition: { duration: 0.3 } } }}
-              className={`flex items-start gap-3 p-3.5 rounded-xl border ${finding.type === 'risk' ? 'border-red-200 bg-red-50/50' : 'border-[var(--border)] bg-[var(--bg-surface)]'}`}
+              className={`flex items-start gap-3 p-3.5 rounded-xl border ${
+                finding.type === 'risk'
+                  ? 'border-red-200 bg-red-50/70'
+                  : finding.type === 'warning'
+                  ? 'border-amber-200 bg-amber-50/60'
+                  : 'border-[var(--border)] bg-[var(--bg-surface)]'
+              }`}
             >
               <div className="mt-0.5 shrink-0">
                 {finding.type === 'risk' ? (
                   <AlertTriangle size={16} className="text-red-600" />
+                ) : finding.type === 'warning' ? (
+                  <AlertTriangle size={16} className="text-amber-600" />
                 ) : (
                   <CheckCircle size={16} className="text-emerald-600" />
                 )}
               </div>
-              <span className={`text-sm leading-tight ${finding.type === 'risk' ? 'text-red-900 font-medium' : 'text-[var(--text-secondary)]'}`}>
+              <span
+                className={`text-sm leading-tight ${
+                  finding.type === 'risk'
+                    ? 'text-red-900 font-medium'
+                    : finding.type === 'warning'
+                    ? 'text-amber-900'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
                 {finding.text}
               </span>
             </motion.div>

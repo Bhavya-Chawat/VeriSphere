@@ -580,24 +580,59 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                 {certificateAnalyses.length === 0 ? (
                   <div className="text-center py-10 text-[var(--text-secondary)]">No certificates uploaded for this candidate.</div>
                 ) : (
-                  certificateAnalyses.map((analysis, i) => (
-                    <CertificateCard 
-                      key={i} 
-                      title={analysis.title || "Certificate"} 
-                      issuer={analysis.issuer || "Unknown Issuer"} 
-                      isSuspicious={analysis.trustScore < 70} 
-                      score={analysis.trustScore}
-                      metadata={{
-                        ...analysis.metadata,
-                        "SHA-256 Checksum": analysis.sha256,
-                        "Trust Score": `${analysis.trustScore}/100`
-                      }} 
-                      findings={analysis.findings?.map((f: any) => ({
-                        type: f.severity === 'HIGH' || f.severity === 'CRITICAL' || f.isAnomaly ? 'risk' : 'verified',
-                        text: f.description
-                      })) || []} 
-                    />
-                  ))
+                  certificateAnalyses.map((analysis, i) => {
+                    const meta = analysis.metadata || {};
+                    const displayMeta: Record<string, string> = {
+                      "PDF Version": meta.pdfVersion ? `PDF ${meta.pdfVersion}` : "Unknown",
+                      "File Size": meta.fileSize ? `${(meta.fileSize / 1024).toFixed(1)} KB` : "Unknown",
+                      "PDF Revisions (%%EOF)": String(meta.eofCount ?? 1) + (meta.hasIncrementalUpdate ? " (Incremental Edit Detected!)" : " (Single Revision)"),
+                      "Trailer /ID Check": meta.trailerIdsDiffer ? "MISMATCH (Edited After Creation)" : "Consistent",
+                      ...(meta.creator ? { "Creator Tool": String(meta.creator) } : {}),
+                      ...(meta.producer ? { "Producer": String(meta.producer) } : {}),
+                      ...(meta.xmpCreatorTool ? { "XMP Editor": String(meta.xmpCreatorTool) } : {}),
+                      ...(Array.isArray(meta.rawEditorSignatures) && meta.rawEditorSignatures.length > 0
+                        ? { "Detected Editors": meta.rawEditorSignatures.join(", ") }
+                        : {}),
+                      ...(Array.isArray(meta.suspiciousAnnotations) && meta.suspiciousAnnotations.length > 0
+                        ? { "Overlay Annotations": meta.suspiciousAnnotations.join(", ") }
+                        : {}),
+                      "SHA-256 Checksum": analysis.sha256 || meta.sha256Hash || "N/A",
+                    };
+
+                    const mappedFindings = (analysis.findings || []).map((f: any) => ({
+                      type:
+                        f.isAnomaly ||
+                        f.severity === "CRITICAL" ||
+                        f.severity === "HIGH" ||
+                        f.severity === "MEDIUM"
+                          ? "risk"
+                          : "warning",
+                      text: f.evidence ? `${f.description} (${f.evidence})` : f.description,
+                    }));
+
+                    if (mappedFindings.length === 0) {
+                      mappedFindings.push({
+                        type: "verified",
+                        text: "No tampering, incremental revisions, or suspicious editor signatures detected.",
+                      });
+                    }
+
+                    return (
+                      <CertificateCard
+                        key={i}
+                        title={analysis.title || "Certificate"}
+                        issuer={
+                          analysis.issuer && analysis.issuer !== "Unknown Issuer"
+                            ? analysis.issuer
+                            : meta.creator || meta.producer || "Automated Certificate Issuer"
+                        }
+                        isSuspicious={analysis.trustScore < 75}
+                        score={analysis.trustScore}
+                        metadata={displayMeta}
+                        findings={mappedFindings}
+                      />
+                    );
+                  })
                 )}
               </div>
             )}
