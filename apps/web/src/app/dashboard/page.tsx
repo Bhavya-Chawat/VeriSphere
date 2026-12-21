@@ -123,7 +123,6 @@ function DashboardContent() {
     dashboardBatches,
     dashboardOwnerEmail,
     dashboardLoaded,
-    dashboardLastFetchedAt,
     setDashboardData,
     clearDashboardData,
   } = useVerisphereStore();
@@ -139,12 +138,14 @@ function DashboardContent() {
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(initialBatchParam);
   const [batchScopedJobs, setBatchScopedJobs] = useState<any[] | null>(null);
   const [loading, setLoading] = useState(!cacheMatchesUser);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [loadingBatchJobs, setLoadingBatchJobs] = useState(false);
   const [downloadingBatchId, setDownloadingBatchId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
   const lastFetchedEmailRef = useRef<string | null>(null);
+  const redirectedRef = useRef(false);
 
   useEffect(() => {
     if (initialBatchParam) {
@@ -153,24 +154,32 @@ function DashboardContent() {
   }, [initialBatchParam]);
 
   // Single deduplicated fetch scoped strictly to the logged-in user's account email
+  // (Reads fresh Zustand store via getState() to avoid dependency-loop re-renders!)
   useEffect(() => {
     if (authLoading) return;
 
-    if (!user?.email) {
+    if (!currentUserEmail) {
+      lastFetchedEmailRef.current = null;
       clearDashboardData();
-      router.push("/login");
+      if (!redirectedRef.current) {
+        redirectedRef.current = true;
+        router.replace("/login");
+      }
       return;
     }
 
-    const ownerEmail = user.email.trim().toLowerCase();
+    redirectedRef.current = false;
+    const ownerEmail = currentUserEmail;
     const key = localStorage.getItem("verisphere_api_key") || "demo-api-key-1234";
     if (!localStorage.getItem("verisphere_api_key")) {
       localStorage.setItem("verisphere_api_key", key);
     }
-    if (apiKey !== key) setApiKey(key);
+    setApiKey((prev) => (prev === key ? prev : key));
+
+    const store = useVerisphereStore.getState();
 
     // If cached data belongs to a different account, clear it immediately
-    if (dashboardOwnerEmail && dashboardOwnerEmail !== ownerEmail) {
+    if (store.dashboardOwnerEmail && store.dashboardOwnerEmail !== ownerEmail) {
       clearDashboardData();
       setBatchScopedJobs(null);
       setSelectedBatchId(null);
@@ -180,15 +189,15 @@ function DashboardContent() {
     if (lastFetchedEmailRef.current === ownerEmail) return;
 
     const hasInFlightJobs =
-      dashboardOwnerEmail === ownerEmail &&
-      dashboardJobs.some(
+      store.dashboardOwnerEmail === ownerEmail &&
+      store.dashboardJobs.some(
         (j) => j.status === "ANALYZING" || j.status === "QUEUED" || j.status === "DOWNLOADING"
       );
     const cacheFresh =
-      dashboardLoaded &&
-      dashboardOwnerEmail === ownerEmail &&
+      store.dashboardLoaded &&
+      store.dashboardOwnerEmail === ownerEmail &&
       !hasInFlightJobs &&
-      Date.now() - dashboardLastFetchedAt < 15_000;
+      Date.now() - store.dashboardLastFetchedAt < 15_000;
     if (cacheFresh) {
       lastFetchedEmailRef.current = ownerEmail;
       setLoading(false);
@@ -196,7 +205,8 @@ function DashboardContent() {
     }
 
     lastFetchedEmailRef.current = ownerEmail;
-    setLoading(dashboardOwnerEmail !== ownerEmail || !dashboardLoaded);
+    setLoading(store.dashboardOwnerEmail !== ownerEmail || !store.dashboardLoaded);
+    setFetchError(null);
 
     const reqHeaders = {
       "x-api-key": key,
@@ -207,7 +217,13 @@ function DashboardContent() {
     Promise.all([
       fetch(`http://localhost:4000/api/verification/dashboard?${qs}`, {
         headers: reqHeaders,
-      }).then((r) => r.json()),
+      }).then(async (r) => {
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new Error(body?.details || body?.error || `Dashboard API error (HTTP ${r.status})`);
+        }
+        return body;
+      }),
       fetch(`http://localhost:4000/api/verification/batches?${qs}`, {
         headers: reqHeaders,
       })
@@ -218,21 +234,19 @@ function DashboardContent() {
         const list = Array.isArray(jobsData) ? jobsData : [];
         const batchList: CachedBatchSummary[] = Array.isArray(batchesData) ? batchesData : [];
         setDashboardData(list, batchList, ownerEmail);
+        setFetchError(null);
         setLoading(false);
       })
-      .catch(() => setLoading(false));
-  }, [
-    router,
-    authLoading,
-    user,
-    apiKey,
-    dashboardLoaded,
-    dashboardOwnerEmail,
-    dashboardLastFetchedAt,
-    dashboardJobs,
-    setDashboardData,
-    clearDashboardData,
-  ]);
+      .catch((err: any) => {
+        const msg = err?.message || "Failed to load verifications from backend.";
+        setFetchError(
+          msg.includes("Can't reach database server")
+            ? "Cannot reach Supabase PostgreSQL (port 5432 blocked by current Wi-Fi/firewall or DB paused). Switch to a mobile hotspot and refresh."
+            : msg
+        );
+        setLoading(false);
+      });
+  }, [authLoading, currentUserEmail, router, setDashboardData, clearDashboardData]);
 
   // Fetch exact batch records when a specific batch card is selected (scoped to current user)
   useEffect(() => {
@@ -365,11 +379,23 @@ function DashboardContent() {
 
   const activeBatchObj = batches.find((b) => b.id === selectedBatchId) || null;
 
-  if (apiKey === null) return null;
+  if (authLoading || !currentUserEmail || apiKey === null) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-page)] flex items-center justify-center">
+        <Loader2 className="w-7 h-7 animate-spin text-[var(--brand-blue)]" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg-page)]">
       <div className="max-w-7xl mx-auto px-6 py-10">
+        {fetchError && (
+          <div className="mb-6 px-4 py-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm flex items-center gap-3">
+            <AlertTriangle size={18} className="text-red-600 shrink-0" />
+            <span>{fetchError}</span>
+          </div>
+        )}
         {/* Top Row Stats */}
         <div
           className={`grid grid-cols-2 ${

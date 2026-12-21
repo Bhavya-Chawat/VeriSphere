@@ -72,12 +72,22 @@ export const useVerisphereStore = create<VerisphereState>((set) => ({
       dashboardLastFetchedAt: Date.now(),
     }),
   clearDashboardData: () =>
-    set({
-      dashboardJobs: [],
-      dashboardBatches: [],
-      dashboardOwnerEmail: null,
-      dashboardLoaded: false,
-      dashboardLastFetchedAt: 0,
+    set((state) => {
+      if (
+        !state.dashboardLoaded &&
+        state.dashboardJobs.length === 0 &&
+        state.dashboardBatches.length === 0 &&
+        state.dashboardOwnerEmail === null
+      ) {
+        return state;
+      }
+      return {
+        dashboardJobs: [],
+        dashboardBatches: [],
+        dashboardOwnerEmail: null,
+        dashboardLoaded: false,
+        dashboardLastFetchedAt: 0,
+      };
     }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setStatusFilter: (statusFilter) => set({ statusFilter }),
