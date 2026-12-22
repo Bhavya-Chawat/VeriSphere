@@ -340,4 +340,63 @@ Do not include any other text outside the JSON.
 
     return JSON.parse(resultString);
   }
+
+  public async parseJobDescription(
+    jdText: string,
+    systemPrompt: string,
+    onTrace?: (trace: any) => void
+  ): Promise<any> {
+    const buildPrompt = (ultraCompact: boolean) =>
+      `JOB DESCRIPTION:\n${compactResumeText(jdText, ultraCompact ? 3500 : 6500)}`;
+
+    const resultString = await this.callWithRetry(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: buildPrompt(false) },
+      ],
+      () => buildPrompt(true),
+      onTrace
+    );
+    return JSON.parse(resultString);
+  }
+
+  public async evaluateJdMatch(
+    payload: {
+      requirements: any;
+      resumeText: string;
+      githubMetrics: any;
+      semanticMatches: any[];
+      academicVerification: any[];
+      certificateValidityScore: number;
+      trustScore: number;
+      riskIndicators: any[];
+    },
+    systemPrompt: string,
+    onTrace?: (trace: any) => void
+  ): Promise<any> {
+    const buildPrompt = (ultraCompact: boolean) => {
+      const compactPayload = {
+        jobRequirements: payload.requirements,
+        resumeText: compactResumeText(payload.resumeText, ultraCompact ? 2600 : 4500),
+        githubMetrics: compactGithubMetrics(payload.githubMetrics, ultraCompact),
+        semanticMatches: (payload.semanticMatches || []).slice(0, ultraCompact ? 15 : 25),
+        academicVerification: (payload.academicVerification || []).slice(0, 2),
+        certificateValidityScore: payload.certificateValidityScore,
+        trustScore: payload.trustScore,
+        riskIndicators: (payload.riskIndicators || []).slice(0, 8),
+      };
+      return `CANDIDATE EVIDENCE & JOB REQUIREMENTS:\n${JSON.stringify(compactPayload)}`;
+    };
+
+    const resultString = await this.callWithRetry(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: buildPrompt(false) },
+      ],
+      () => buildPrompt(true),
+      onTrace
+    );
+    return JSON.parse(resultString);
+  }
 }
+

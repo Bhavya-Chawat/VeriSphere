@@ -67,7 +67,8 @@ export class UploadCandidateUseCase {
       request.resumeFileUrl,
       (request as any).certificateAnalyses,
       (request as any).resumeBuffer,
-      (request as any).preParsedText
+      (request as any).preParsedText,
+      (request as any).jobDescriptionId
     );
 
     return {

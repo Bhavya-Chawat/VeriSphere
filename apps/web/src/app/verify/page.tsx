@@ -21,6 +21,8 @@ import {
   ExternalLink,
   Sparkles,
   FileDown,
+  Briefcase,
+  ClipboardList,
 } from "lucide-react";
 import { FileDropZone } from "@/components/ui/FileDropZone";
 import { ProcessingStage } from "@/components/ui/ProcessingStage";
@@ -42,6 +44,15 @@ interface BulkQueuedJob {
   status: string;
   trustScore?: number | null;
   errorMsg?: string | null;
+  jdMatch?: {
+    jdMatchScore: number;
+    verifiedMatchScore: number;
+    claimedOnlyScore: number;
+    combinedScore: number;
+    verdict: string;
+    matchedRequiredCount: number;
+    totalRequiredCount: number;
+  } | null;
 }
 
 export default function VerifyPage() {
@@ -65,6 +76,16 @@ export default function VerifyPage() {
   // Org bulk upload state
   const [bulkFiles, setBulkFiles] = useState<File[]>([]);
   const [batchLabel, setBatchLabel] = useState("");
+  const [jdEnabled, setJdEnabled] = useState(false);
+  const [jdInputMode, setJdInputMode] = useState<"file" | "text">("file");
+  const [jdFile, setJdFile] = useState<File | null>(null);
+  const [jdTitle, setJdTitle] = useState("");
+  const [jdText, setJdText] = useState("");
+  const [activeBatchJd, setActiveBatchJd] = useState<{
+    id: string;
+    title: string;
+    requirements?: { requiredSkills?: string[]; preferredSkills?: string[] };
+  } | null>(null);
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [bulkJobs, setBulkJobs] = useState<BulkQueuedJob[]>([]);
@@ -123,7 +144,12 @@ export default function VerifyPage() {
 
     const allDone =
       bulkJobs.length > 0 &&
-      bulkJobs.every((j) => j.status === "COMPLETED" || j.status === "FAILED");
+      bulkJobs.every((j) => {
+        if (j.status === "FAILED") return true;
+        if (j.status !== "COMPLETED") return false;
+        if (activeBatchJd && !j.jdMatch) return false;
+        return true;
+      });
     if (allDone) return;
 
     const interval = setInterval(async () => {
@@ -145,6 +171,7 @@ export default function VerifyPage() {
               status: match.status,
               trustScore: match.report?.trustScore ?? null,
               errorMsg: match.errorMsg ?? null,
+              jdMatch: match.jdMatch ?? null,
             };
           })
         );
@@ -154,7 +181,7 @@ export default function VerifyPage() {
     }, 2500);
 
     return () => clearInterval(interval);
-  }, [activeBatchId, apiKey, bulkJobs]);
+  }, [activeBatchId, apiKey, bulkJobs, activeBatchJd]);
 
   const validateSingle = () => {
     const newErrors: Record<string, string> = {};
@@ -365,6 +392,17 @@ export default function VerifyPage() {
       return;
     }
 
+    if (jdEnabled) {
+      if (jdInputMode === "file" && !jdFile) {
+        setGeneralError("Please upload a Job Description file (PDF, DOCX, or TXT), or disable JD matching.");
+        return;
+      }
+      if (jdInputMode === "text" && jdText.trim().length < 40) {
+        setGeneralError("Please paste at least 40 characters of Job Description text, or disable JD matching.");
+        return;
+      }
+    }
+
     const creditCheck = consumeCredits(bulkFiles.length);
     if (!creditCheck.allowed) {
       toast.error(
@@ -387,6 +425,16 @@ export default function VerifyPage() {
       if (batchLabel.trim()) {
         formData.append("label", batchLabel.trim());
       }
+      if (jdEnabled) {
+        if (jdTitle.trim()) {
+          formData.append("jobDescriptionTitle", jdTitle.trim());
+        }
+        if (jdInputMode === "file" && jdFile) {
+          formData.append("jobDescriptionFile", jdFile);
+        } else if (jdInputMode === "text" && jdText.trim()) {
+          formData.append("jobDescriptionText", jdText.trim());
+        }
+      }
 
       const res = await fetch("http://localhost:4000/api/verification/intake/bulk", {
         method: "POST",
@@ -405,17 +453,21 @@ export default function VerifyPage() {
       useVerisphereStore.getState().clearDashboardData();
 
       setActiveBatchId(data.batch.id);
+      setActiveBatchJd(data.jobDescription || null);
       setBulkJobs(
         (data.jobs || []).map((j: any) => ({
           ...j,
           status: "ANALYZING",
           trustScore: null,
+          jdMatch: null,
         }))
       );
       toast.success(
-        `Batch created! Auto-extracted ${data.jobs.length} candidate profile${
-          data.jobs.length === 1 ? "" : "s"
-        } from PDFs.`
+        data.jobDescription
+          ? `Batch created for "${data.jobDescription.title}"! Auto-extracted ${data.jobs.length} candidate profile${data.jobs.length === 1 ? "" : "s"}.`
+          : `Batch created! Auto-extracted ${data.jobs.length} candidate profile${
+              data.jobs.length === 1 ? "" : "s"
+            } from PDFs.`
       );
     } catch (err: any) {
       setGeneralError(err.message || "Failed to start bulk verification.");
@@ -646,8 +698,44 @@ export default function VerifyPage() {
                 </div>
               </div>
 
+              {activeBatchJd && (
+                <div className="mt-5 p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                      <Briefcase size={14} />
+                      <span>Matching against Job Description: {activeBatchJd.title}</span>
+                    </div>
+                    <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                      Evidence-Weighted Ranking (60% Proven Fit · 40% Trust)
+                    </span>
+                  </div>
+                  {activeBatchJd.requirements?.requiredSkills &&
+                    activeBatchJd.requirements.requiredSkills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeBatchJd.requirements.requiredSkills.slice(0, 10).map((skill) => (
+                          <span
+                            key={skill}
+                            className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white dark:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-200"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              )}
+
               <div className="mt-6 space-y-3">
-                {bulkJobs.map((job) => (
+                {[...bulkJobs]
+                  .sort((a, b) => {
+                    if (activeBatchJd) {
+                      const sA = a.jdMatch?.combinedScore ?? -1;
+                      const sB = b.jdMatch?.combinedScore ?? -1;
+                      return sB - sA;
+                    }
+                    return (b.trustScore ?? -1) - (a.trustScore ?? -1);
+                  })
+                  .map((job) => (
                   <div
                     key={job.jobId}
                     className="p-4 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -678,11 +766,25 @@ export default function VerifyPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {job.status === "COMPLETED" ? (
                         <>
+                          {activeBatchJd && job.jdMatch ? (
+                            <>
+                              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700">
+                                Combined: {job.jdMatch.combinedScore}
+                              </span>
+                              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">
+                                Fit: {job.jdMatch.jdMatchScore}% ({job.jdMatch.verifiedMatchScore}% proven)
+                              </span>
+                            </>
+                          ) : activeBatchJd ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-600">
+                              <Loader2 size={12} className="animate-spin" /> Matching JD...
+                            </span>
+                          ) : null}
                           <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[var(--verified-bg)] text-[var(--verified)]">
-                            Score: {job.trustScore ?? "—"}
+                            Trust: {job.trustScore ?? "—"}
                           </span>
                           <Link
                             href={`/report/${job.jobId}`}
@@ -710,9 +812,13 @@ export default function VerifyPage() {
                   type="button"
                   onClick={() => {
                     setActiveBatchId(null);
+                    setActiveBatchJd(null);
                     setBulkJobs([]);
                     setBulkFiles([]);
                     setBatchLabel("");
+                    setJdFile(null);
+                    setJdText("");
+                    setJdTitle("");
                   }}
                   className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
@@ -746,7 +852,8 @@ export default function VerifyPage() {
                 <p className="text-sm text-[var(--text-secondary)] mt-1">
                   Drop multiple candidate PDF resumes at once. VeriSphere automatically extracts each
                   candidate&apos;s <strong>name, email address, and GitHub profile</strong> directly
-                  from the PDF text &amp; hyperlinks — no manual typing needed.
+                  from the PDF text &amp; hyperlinks — and optionally ranks them against your{" "}
+                  <strong>Job Description</strong> using verified evidence.
                 </p>
               </div>
 
@@ -762,6 +869,142 @@ export default function VerifyPage() {
                   placeholder="e.g., Campus Hiring — SWE Interns"
                   className="w-full bg-[var(--bg-subtle)] border border-[var(--border)] focus:border-[var(--brand-blue)] rounded-xl py-2.5 px-4 text-sm text-[var(--text-primary)] outline-none"
                 />
+              </div>
+
+              {/* Optional Job Description Matching Section */}
+              <div className="mb-6 rounded-2xl border border-[var(--border)] bg-[var(--bg-subtle)]/70 p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                      <Briefcase size={16} />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[var(--text-primary)]">
+                        Match Against Job Description (Optional)
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Rank candidates by proven GitHub &amp; forensic evidence against role requirements — not just resume keywords.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={jdEnabled}
+                    onClick={() => setJdEnabled((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      jdEnabled ? "bg-[var(--brand-blue)]" : "bg-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                        jdEnabled ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {jdEnabled && (
+                  <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-4">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setJdInputMode("file")}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          jdInputMode === "file"
+                            ? "bg-[var(--brand-blue)] text-white"
+                            : "bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Upload size={13} />
+                        Upload JD File (PDF, DOCX, TXT)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setJdInputMode("text")}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          jdInputMode === "text"
+                            ? "bg-[var(--brand-blue)] text-white"
+                            : "bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <ClipboardList size={13} />
+                        Paste JD Text
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                        Role Title Override (Optional — auto-detected from JD if blank)
+                      </label>
+                      <input
+                        type="text"
+                        value={jdTitle}
+                        onChange={(e) => setJdTitle(e.target.value)}
+                        placeholder="e.g., Senior Backend Engineer (Node.js / PostgreSQL)"
+                        className="w-full bg-[var(--bg-surface)] border border-[var(--border)] focus:border-[var(--brand-blue)] rounded-xl py-2 px-3.5 text-sm text-[var(--text-primary)] outline-none"
+                      />
+                    </div>
+
+                    {jdInputMode === "file" ? (
+                      <div>
+                        {jdFile ? (
+                          <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-indigo-300 dark:border-indigo-700 text-xs">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FileText size={15} className="text-indigo-600 shrink-0" />
+                              <span className="font-semibold text-[var(--text-primary)] truncate">
+                                {jdFile.name}
+                              </span>
+                              <span className="text-[var(--text-tertiary)] shrink-0">
+                                {(jdFile.size / 1024).toFixed(0)} KB
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setJdFile(null)}
+                              className="text-[var(--text-tertiary)] hover:text-[var(--danger)] p-1"
+                              aria-label="Remove JD file"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="relative border-2 border-dashed border-indigo-300/80 dark:border-indigo-700/70 hover:border-[var(--brand-blue)] rounded-xl p-5 text-center bg-[var(--bg-surface)] transition-colors">
+                            <input
+                              type="file"
+                              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) setJdFile(file);
+                                e.target.value = "";
+                              }}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                            />
+                            <p className="text-xs font-semibold text-[var(--text-primary)]">
+                              Click or drop Job Description file here
+                            </p>
+                            <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                              Supports PDF, DOCX, TXT, or Markdown
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div>
+                        <textarea
+                          rows={5}
+                          value={jdText}
+                          onChange={(e) => setJdText(e.target.value)}
+                          placeholder="Paste the full Job Description (role summary, required skills, preferred qualifications, experience requirements)..."
+                          className="w-full bg-[var(--bg-surface)] border border-[var(--border)] focus:border-[var(--brand-blue)] rounded-xl py-2.5 px-3.5 text-sm text-[var(--text-primary)] outline-none resize-y"
+                        />
+                        <div className="text-[11px] text-[var(--text-tertiary)] mt-1 text-right">
+                          {jdText.trim().length} characters
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Multi-PDF Dropzone */}

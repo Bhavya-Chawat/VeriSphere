@@ -35,3 +35,20 @@ EXCEPTION
   WHEN duplicate_object THEN NULL;
 END $$;
 
+DO $$ BEGIN
+  ALTER TABLE "JobMatchResult"
+    ADD CONSTRAINT "chk_job_match_scores"
+    CHECK (
+      "jdMatchScore" BETWEEN 0 AND 100 AND
+      "verifiedMatchScore" BETWEEN 0 AND 100 AND
+      "claimedOnlyScore" BETWEEN 0 AND 100 AND
+      "combinedScore" BETWEEN 0 AND 100 AND
+      "matchedRequiredCount" >= 0 AND
+      "totalRequiredCount" >= 0 AND
+      "matchedRequiredCount" <= "totalRequiredCount"
+    );
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+

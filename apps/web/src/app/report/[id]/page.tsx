@@ -3,7 +3,7 @@
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, Flag, ShieldAlert, CheckCircle2, AlertTriangle, XCircle, Info, Github } from "lucide-react";
+import { ArrowLeft, Download, Flag, ShieldAlert, CheckCircle2, AlertTriangle, XCircle, Info, Github, Briefcase } from "lucide-react";
 import { TrustGauge } from "@/components/ui/TrustGauge";
 import { ScoreBar } from "@/components/ui/ScoreBar";
 import { SkillPill } from "@/components/ui/SkillPill";
@@ -162,6 +162,32 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
   let certificateAnalyses: any[] = [];
   try { if (jobData.certificateDataJson) certificateAnalyses = JSON.parse(jobData.certificateDataJson); } catch(e) {}
 
+  const jdMatch = jobData.jdMatch || null;
+  let jdRequirementMatches: any[] = [];
+  if (jdMatch) {
+    if (Array.isArray(jdMatch.requirementMatches)) {
+      jdRequirementMatches = jdMatch.requirementMatches;
+    } else if (jdMatch.requirementMatchesJson) {
+      try { jdRequirementMatches = JSON.parse(jdMatch.requirementMatchesJson); } catch {}
+    }
+  }
+  let jdInterviewQuestions: any[] = [];
+  if (jdMatch) {
+    if (Array.isArray(jdMatch.tailoredInterviewQuestions)) {
+      jdInterviewQuestions = jdMatch.tailoredInterviewQuestions;
+    } else if (jdMatch.interviewQuestionsJson) {
+      try { jdInterviewQuestions = JSON.parse(jdMatch.interviewQuestionsJson); } catch {}
+    }
+  }
+
+  const visibleTabs = jdMatch
+    ? [
+        TABS[0],
+        { key: "role_fit", label: `Role Fit (${jdMatch.jdMatchScore}%)` },
+        ...TABS.slice(1),
+      ]
+    : TABS;
+
 
   // Calculate dynamic pie chart data
   const languageCounts: Record<string, number> = {};
@@ -275,6 +301,13 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
             <ScoreBar label="Skill Verification" score={Math.min(report.trustScore + 10, 100)} colorClass="bg-[var(--verified)]" />
             <ScoreBar label="Academic Match" score={academicVerification.length > 0 ? Math.round(academicVerification[0].confidenceScore * 100) : 50} colorClass="bg-[var(--brand-blue)]" />
             <ScoreBar label="GitHub Evidence" score={Math.max(report.trustScore - 5, 0)} colorClass="bg-[var(--warning)]" />
+            {jdMatch && (
+              <ScoreBar
+                label={`JD Fit (${jdMatch.jobDescription?.title || "Target Role"})`}
+                score={jdMatch.jdMatchScore}
+                colorClass="bg-indigo-600"
+              />
+            )}
           </div>
 
           <div className="w-1/3 pl-8 flex flex-col justify-center">
@@ -311,7 +344,7 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
 
         {/* Tabs */}
         <div className="relative flex border-b border-[var(--border)] mb-8">
-          {TABS.map((tab) => (
+          {visibleTabs.map((tab) => (
             <button 
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
@@ -641,6 +674,165 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                       />
                     );
                   })
+                )}
+              </div>
+            )}
+
+            {/* TAB: ROLE FIT (JD) */}
+            {activeTab === "role_fit" && jdMatch && (
+              <div className="space-y-6">
+                {/* Summary Header */}
+                <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border)] p-6 shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600 mb-1">
+                        <Briefcase size={13} />
+                        <span>Evidence-Weighted Job Description Fit</span>
+                      </div>
+                      <h2 className="text-xl font-bold text-[var(--text-primary)]">
+                        {jdMatch.jobDescription?.title || "Target Role"}
+                      </h2>
+                      <p className="text-sm text-[var(--text-secondary)] mt-1">
+                        {jdMatch.fitSummary}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold ${
+                        jdMatch.verdict === "STRONG_MATCH"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : jdMatch.verdict === "GOOD_FIT_VERIFY_CLAIMS"
+                          ? "bg-amber-100 text-amber-800"
+                          : jdMatch.verdict === "PARTIAL_MATCH"
+                          ? "bg-blue-100 text-blue-700"
+                          : "bg-red-100 text-red-700"
+                      }`}
+                    >
+                      {jdMatch.verdict === "STRONG_MATCH"
+                        ? "Strong Match"
+                        : jdMatch.verdict === "GOOD_FIT_VERIFY_CLAIMS"
+                        ? "Good Fit — Verify Claims"
+                        : jdMatch.verdict === "PARTIAL_MATCH"
+                        ? "Partial Match"
+                        : "Low Match"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-5">
+                    <div className="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)]">
+                      <div className="text-xs text-[var(--text-secondary)] font-medium">Combined Score</div>
+                      <div className="text-2xl font-bold text-indigo-600 mt-1">{jdMatch.combinedScore}/100</div>
+                      <div className="text-[11px] text-[var(--text-tertiary)] mt-0.5">60% Fit · 40% Trust</div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)]">
+                      <div className="text-xs text-[var(--text-secondary)] font-medium">JD Fit Score</div>
+                      <div className="text-2xl font-bold text-[var(--brand-blue)] mt-1">{jdMatch.jdMatchScore}%</div>
+                      <div className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                        {jdMatch.matchedRequiredCount}/{jdMatch.totalRequiredCount} required skills
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                      <div className="text-xs text-emerald-800 font-medium">Proven by Evidence</div>
+                      <div className="text-2xl font-bold text-emerald-700 mt-1">{jdMatch.verifiedMatchScore}%</div>
+                      <div className="text-[11px] text-emerald-700/80 mt-0.5">GitHub · Certs · Academics</div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200">
+                      <div className="text-xs text-amber-800 font-medium">Claimed Only</div>
+                      <div className="text-2xl font-bold text-amber-700 mt-1">{jdMatch.claimedOnlyScore}%</div>
+                      <div className="text-[11px] text-amber-700/80 mt-0.5">Resume text without proof</div>
+                    </div>
+                  </div>
+
+                  {Array.isArray(jdMatch.missingCriticalSkills) && jdMatch.missingCriticalSkills.length > 0 && (
+                    <div className="mt-5 pt-4 border-t border-[var(--border)]">
+                      <div className="text-xs font-bold uppercase tracking-wider text-red-600 mb-2">
+                        Missing Critical Requirements
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {jdMatch.missingCriticalSkills.map((skill: string) => (
+                          <span
+                            key={skill}
+                            className="px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Requirement-by-Requirement Evidence Matrix */}
+                <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border)] overflow-hidden shadow-sm">
+                  <div className="px-6 py-4 border-b border-[var(--border)] bg-[var(--bg-subtle)]">
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                      Requirement-by-Requirement Evidence Matrix ({jdRequirementMatches.length})
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                      Each JD requirement is cross-checked against live GitHub repositories, academic verification, and forensic checks.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-[var(--border)]">
+                    {jdRequirementMatches.map((item: any, idx: number) => {
+                      const badgeMap: Record<string, { cls: string; label: string }> = {
+                        VERIFIED: { cls: "bg-emerald-100 text-emerald-800", label: "Verified" },
+                        PARTIAL: { cls: "bg-blue-100 text-blue-800", label: "Partial Evidence" },
+                        CLAIMED_ONLY: { cls: "bg-amber-100 text-amber-800", label: "Claimed Only" },
+                        MISSING: { cls: "bg-slate-100 text-slate-600", label: "Missing" },
+                        CONTRADICTORY: { cls: "bg-red-100 text-red-700", label: "Contradictory" },
+                      };
+                      const b = badgeMap[item.evidenceStatus] || badgeMap.MISSING;
+                      return (
+                        <div key={idx} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-sm text-[var(--text-primary)]">
+                                {item.requirement}
+                              </span>
+                              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border)] text-[var(--text-tertiary)]">
+                                {String(item.category || "REQUIRED_SKILL").replace("_", " ")}
+                              </span>
+                              {item.matchedArtifact && (
+                                <span className="text-[11px] font-mono text-[var(--brand-blue)]">
+                                  · {item.matchedArtifact}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[var(--text-secondary)] mt-1">{item.notes}</p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] font-mono uppercase text-[var(--text-tertiary)]">
+                              {item.evidenceSource}
+                            </span>
+                            <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${b.cls}`}>
+                              {b.label}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Tailored Interview Probe Questions */}
+                {jdInterviewQuestions.length > 0 && (
+                  <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border)] p-6 shadow-sm">
+                    <h3 className="text-sm font-bold text-[var(--text-primary)] mb-1">
+                      Role-Specific Interview Probes
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)] mb-4">
+                      Targeted technical questions focusing on JD requirements that were claimed without hard evidence or missing.
+                    </p>
+                    <div className="space-y-3">
+                      {jdInterviewQuestions.map((q: any, idx: number) => (
+                        <InterviewCard
+                          key={idx}
+                          question={q.question}
+                          hint={`${q.targetedRequirement}: ${q.reason}`}
+                          difficulty="MEDIUM"
+                        />
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}

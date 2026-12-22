@@ -151,6 +151,89 @@ export class AILayer {
 
     return this.groqProvider.generateProfessionalReport(data);
   }
+
+  public async parseJobDescription(
+    jdText: string,
+    systemPrompt: string,
+    onTrace?: (trace: LlmTraceEvent) => void
+  ): Promise<any> {
+    if (this.useMock) {
+      return this.mockProvider.parseJobDescription(jdText);
+    }
+
+    const groqReady = this.hasGroq();
+    const geminiReady = this.hasGemini();
+
+    if (!groqReady && !geminiReady) {
+      return this.mockProvider.parseJobDescription(jdText);
+    }
+
+    const runGroq = () => this.groqProvider.parseJobDescription(jdText, systemPrompt, onTrace);
+    const runGemini = () => this.geminiProvider.parseJobDescription(jdText, systemPrompt, onTrace);
+
+    if (groqReady && geminiReady) {
+      const useGroqFirst =
+        (jdText?.length || 0) <= 6000 &&
+        dispatchCounter++ % 2 === 0 &&
+        this.groqProvider.hasImmediateCapacity(2000);
+      try {
+        return useGroqFirst ? await runGroq() : await runGemini();
+      } catch (err: any) {
+        console.warn(`[AILayer] JD parse primary provider failed (${err?.message}), failing over...`);
+        return useGroqFirst ? await runGemini() : await runGroq();
+      }
+    }
+
+    return geminiReady ? runGemini() : runGroq();
+  }
+
+  public async evaluateJdMatch(
+    payload: {
+      requirements: any;
+      resumeText: string;
+      githubMetrics: any;
+      semanticMatches: any[];
+      academicVerification: any[];
+      certificateValidityScore: number;
+      trustScore: number;
+      riskIndicators: any[];
+    },
+    systemPrompt: string,
+    onTrace?: (trace: LlmTraceEvent) => void
+  ): Promise<any> {
+    if (this.useMock) {
+      return this.mockProvider.evaluateJdMatch(payload);
+    }
+
+    const groqReady = this.hasGroq();
+    const geminiReady = this.hasGemini();
+
+    if (!groqReady && !geminiReady) {
+      return this.mockProvider.evaluateJdMatch(payload);
+    }
+
+    const runGroq = () => this.groqProvider.evaluateJdMatch(payload, systemPrompt, onTrace);
+    const runGemini = () => this.geminiProvider.evaluateJdMatch(payload, systemPrompt, onTrace);
+
+    if (groqReady && geminiReady) {
+      const repoCount = Array.isArray(payload.githubMetrics?.analyzedRepos)
+        ? payload.githubMetrics.analyzedRepos.length
+        : 0;
+      const isLarge = repoCount > 20 || (payload.resumeText?.length || 0) > 6000;
+      const useGroqFirst =
+        !isLarge &&
+        dispatchCounter++ % 2 === 0 &&
+        this.groqProvider.hasImmediateCapacity(2400);
+      try {
+        return useGroqFirst ? await runGroq() : await runGemini();
+      } catch (err: any) {
+        console.warn(`[AILayer] JD match primary provider failed (${err?.message}), failing over...`);
+        return useGroqFirst ? await runGemini() : await runGroq();
+      }
+    }
+
+    return geminiReady ? runGemini() : runGroq();
+  }
 }
 
 export * from './providers/groq';
@@ -158,4 +241,8 @@ export * from './providers/gemini';
 export * from './providers/mock';
 export * from './providers/token-bucket';
 export * from './prompts/verification';
+export * from './prompts/jd-matching';
 export * from './scoring/trust-calculator';
+export * from './scoring/jd-match-calculator';
+export * from './schemas/outputs';
+

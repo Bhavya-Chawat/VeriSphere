@@ -19,10 +19,46 @@ import {
   FolderOpen,
   Loader2,
   FileDown,
+  Briefcase,
+  SlidersHorizontal,
+  Upload,
+  ClipboardList,
+  FileText,
+  Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { useVerisphereStore, CachedBatchSummary } from "@/hooks/use-store";
+
+function computeDynamicCombinedScore(
+  jdMatchScore: number,
+  trustScore: number,
+  fitWeightPct: number
+): number {
+  const fitW = Math.max(0, Math.min(100, fitWeightPct)) / 100;
+  let score = Math.round(jdMatchScore * fitW + trustScore * (1 - fitW));
+  if (trustScore < 50) {
+    score = Math.min(59, score);
+  }
+  return Math.max(0, Math.min(100, score));
+}
+
+function VerdictBadge({ verdict }: { verdict?: string | null }) {
+  if (!verdict) return null;
+  const map: Record<string, { cls: string; label: string }> = {
+    STRONG_MATCH: { cls: "bg-emerald-100 text-emerald-700", label: "Strong Match" },
+    GOOD_FIT_VERIFY_CLAIMS: { cls: "bg-amber-100 text-amber-800", label: "Verify Claims" },
+    PARTIAL_MATCH: { cls: "bg-blue-100 text-blue-700", label: "Partial Match" },
+    LOW_MATCH: { cls: "bg-red-100 text-red-700", label: "Low Match" },
+  };
+  const v = map[verdict] || { cls: "bg-slate-100 text-slate-600", label: verdict };
+  return (
+    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold ${v.cls}`}>
+      {v.label}
+    </span>
+  );
+}
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { color: string; icon: React.ReactNode; label: string }> = {
@@ -114,7 +150,7 @@ function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialBatchParam = searchParams.get("batchId");
-  const { user, effectiveRole, loading: authLoading } = useAuth();
+  const { user, effectiveRole, billing, loading: authLoading, consumeCredits } = useAuth();
   const isOrg = effectiveRole === "org" || effectiveRole === "admin";
 
   // Instant cache from Zustand (0ms render on tab switches, strictly scoped per user email)
@@ -143,6 +179,20 @@ function DashboardContent() {
   const [downloadingBatchId, setDownloadingBatchId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+
+  // Fit vs Trust interactive ranking controls
+  const [fitWeightPct, setFitWeightPct] = useState<number>(60);
+  const [sortBy, setSortBy] = useState<"combined" | "jdMatch" | "trust">("combined");
+  const [verdictFilter, setVerdictFilter] = useState<string>("ALL");
+
+  // Attach / Replace JD Modal state (for re-matching existing batches)
+  const [jdModalOpen, setJdModalOpen] = useState(false);
+  const [jdModalMode, setJdModalMode] = useState<"file" | "text">("file");
+  const [jdModalFile, setJdModalFile] = useState<File | null>(null);
+  const [jdModalTitle, setJdModalTitle] = useState("");
+  const [jdModalText, setJdModalText] = useState("");
+  const [isRematching, setIsRematching] = useState(false);
+  const [rematchPollingJdId, setRematchPollingJdId] = useState<string | null>(null);
 
   const lastFetchedEmailRef = useRef<string | null>(null);
   const redirectedRef = useRef(false);
@@ -311,18 +361,173 @@ function DashboardContent() {
     }
   };
 
+  // Poll batch jobs after attaching/replacing a JD until all completed candidates are re-matched
+  useEffect(() => {
+    if (!rematchPollingJdId || !selectedBatchId || !apiKey || !currentUserEmail) return;
+
+    let attempts = 0;
+    const interval = setInterval(async () => {
+      attempts++;
+      try {
+        const reqHeaders = {
+          "x-api-key": apiKey,
+          "x-user-email": currentUserEmail,
+        };
+        const [jobsRes, batchesRes] = await Promise.all([
+          fetch(
+            `http://localhost:4000/api/verification/dashboard?batchId=${encodeURIComponent(
+              selectedBatchId
+            )}&ownerEmail=${encodeURIComponent(currentUserEmail)}`,
+            { headers: reqHeaders }
+          ),
+          fetch(
+            `http://localhost:4000/api/verification/batches?ownerEmail=${encodeURIComponent(
+              currentUserEmail
+            )}`,
+            { headers: reqHeaders }
+          ),
+        ]);
+
+        const freshJobs = jobsRes.ok ? await jobsRes.json() : null;
+        const freshBatches = batchesRes.ok ? await batchesRes.json() : null;
+
+        if (Array.isArray(freshJobs)) {
+          setBatchScopedJobs(freshJobs);
+          const completed = freshJobs.filter((j: any) => j.status === "COMPLETED");
+          const allMatched =
+            completed.length === 0 ||
+            completed.every(
+              (j: any) => j.jdMatch && j.jdMatch.jobDescriptionId === rematchPollingJdId
+            );
+          if (allMatched || attempts >= 24) {
+            setRematchPollingJdId(null);
+            if (allMatched && completed.length > 0) {
+              toast.success("All candidates re-matched against the Job Description!");
+            }
+          }
+        }
+        if (Array.isArray(freshBatches)) {
+          const currentAll = useVerisphereStore.getState().dashboardJobs;
+          setDashboardData(currentAll, freshBatches, currentUserEmail);
+        }
+      } catch {
+        // ignore transient error
+      }
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [rematchPollingJdId, selectedBatchId, apiKey, currentUserEmail, setDashboardData]);
+
+  const handleRematchBatchJd = async () => {
+    if (!selectedBatchId || !apiKey || !currentUserEmail) return;
+    if (jdModalMode === "file" && !jdModalFile) {
+      toast.error("Please select a Job Description file (PDF, DOCX, or TXT).");
+      return;
+    }
+    if (jdModalMode === "text" && jdModalText.trim().length < 40) {
+      toast.error("Please paste at least 40 characters of Job Description text.");
+      return;
+    }
+
+    const completedInBatch = (batchScopedJobs || []).filter((j) => j.status === "COMPLETED").length;
+    const creditCost = Math.max(1, completedInBatch);
+    const creditCheck = consumeCredits(creditCost);
+    if (!creditCheck.allowed) {
+      toast.error(
+        `Re-matching ${completedInBatch} candidate${completedInBatch === 1 ? "" : "s"} requires ${creditCost} credit${creditCost === 1 ? "" : "s"}, but you only have ${creditCheck.remaining} remaining.`
+      );
+      router.push("/pricing?reason=limit_reached");
+      return;
+    }
+
+    setIsRematching(true);
+    const toastId = toast.loading("Parsing Job Description & queuing evidence-based re-match...");
+    try {
+      const formData = new FormData();
+      if (jdModalTitle.trim()) {
+        formData.append("jobDescriptionTitle", jdModalTitle.trim());
+      }
+      if (jdModalMode === "file" && jdModalFile) {
+        formData.append("jobDescriptionFile", jdModalFile);
+      } else {
+        formData.append("jobDescriptionText", jdModalText.trim());
+      }
+      formData.append("orgEmail", currentUserEmail);
+
+      const res = await fetch(
+        `http://localhost:4000/api/verification/batches/${encodeURIComponent(
+          selectedBatchId
+        )}/job-description`,
+        {
+          method: "POST",
+          headers: {
+            "x-api-key": apiKey,
+            "x-user-email": currentUserEmail,
+          },
+          body: formData,
+        }
+      );
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to attach Job Description.");
+      }
+
+      toast.success(
+        `JD "${data.jobDescription.title}" attached! Re-matching ${data.queuedCount} verified candidate${data.queuedCount === 1 ? "" : "s"} (${creditCost} credit${creditCost === 1 ? "" : "s"} used).`,
+        { id: toastId }
+      );
+      setJdModalOpen(false);
+      setJdModalFile(null);
+      setJdModalText("");
+      setJdModalTitle("");
+      setRematchPollingJdId(data.jobDescription.id);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to attach Job Description.", { id: toastId });
+    } finally {
+      setIsRematching(false);
+    }
+  };
+
   const allJobs = cacheMatchesUser ? dashboardJobs : [];
   const batches = cacheMatchesUser ? dashboardBatches : [];
   const displayedJobs = selectedBatchId ? batchScopedJobs ?? [] : allJobs;
+  const activeBatchObj = batches.find((b) => b.id === selectedBatchId) || null;
+  const hasActiveJd = Boolean(
+    activeBatchObj?.jobDescription || displayedJobs.some((j) => Boolean(j.jdMatch))
+  );
 
-  const filtered = displayedJobs.filter((job) => {
-    const name = `${job.candidate?.firstName || ""} ${job.candidate?.lastName || ""}`.toLowerCase();
-    const email = (job.candidate?.email || "").toLowerCase();
-    const q = searchQuery.toLowerCase();
-    const matchesSearch = name.includes(q) || email.includes(q);
-    const matchesStatus = statusFilter === "ALL" || job.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const filtered = displayedJobs
+    .filter((job) => {
+      const name = `${job.candidate?.firstName || ""} ${job.candidate?.lastName || ""}`.toLowerCase();
+      const email = (job.candidate?.email || "").toLowerCase();
+      const q = searchQuery.toLowerCase();
+      const matchesSearch = name.includes(q) || email.includes(q);
+      const matchesStatus = statusFilter === "ALL" || job.status === statusFilter;
+      const matchesVerdict =
+        verdictFilter === "ALL" ||
+        (job.jdMatch && job.jdMatch.verdict === verdictFilter);
+      return matchesSearch && matchesStatus && matchesVerdict;
+    })
+    .sort((a, b) => {
+      if (!hasActiveJd) return 0;
+      const trustA = a.report?.trustScore ?? -1;
+      const trustB = b.report?.trustScore ?? -1;
+      const fitA = a.jdMatch?.jdMatchScore ?? -1;
+      const fitB = b.jdMatch?.jdMatchScore ?? -1;
+      const combA =
+        a.jdMatch && trustA >= 0
+          ? computeDynamicCombinedScore(fitA, trustA, fitWeightPct)
+          : trustA;
+      const combB =
+        b.jdMatch && trustB >= 0
+          ? computeDynamicCombinedScore(fitB, trustB, fitWeightPct)
+          : trustB;
+
+      if (sortBy === "jdMatch") return fitB - fitA;
+      if (sortBy === "trust") return trustB - trustA;
+      return combB - combA;
+    });
 
   // Top-level Stats
   const completedJobs = allJobs.filter((j) => j.status === "COMPLETED");
@@ -376,8 +581,6 @@ function DashboardContent() {
         ]
       : []),
   ];
-
-  const activeBatchObj = batches.find((b) => b.id === selectedBatchId) || null;
 
   if (authLoading || !currentUserEmail || apiKey === null) {
     return (
@@ -559,7 +762,21 @@ function DashboardContent() {
                       >
                         {time}
                       </div>
-                      {batch.label && (
+                      {batch.jobDescription ? (
+                        <div
+                          className={`mt-1.5 inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-[10px] font-semibold truncate ${
+                            isSelected
+                              ? "bg-white/20 text-white"
+                              : "bg-indigo-50 text-indigo-700"
+                          }`}
+                        >
+                          <Briefcase size={10} className="shrink-0" />
+                          <span className="truncate">{batch.jobDescription.title}</span>
+                          {batch.avgJdMatchScore != null && (
+                            <span className="shrink-0 opacity-85">· {batch.avgJdMatchScore}%</span>
+                          )}
+                        </div>
+                      ) : batch.label ? (
                         <div
                           className={`text-[10px] truncate mt-1 ${
                             isSelected ? "text-white/75" : "text-[var(--text-tertiary)]"
@@ -567,7 +784,7 @@ function DashboardContent() {
                         >
                           {batch.label}
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -576,41 +793,193 @@ function DashboardContent() {
           </div>
         )}
 
-        {/* Active Batch Indicator Banner + Executive Batch Summary PDF Button */}
+        {/* Active Batch Indicator Banner + Attach/Change JD + Executive Batch Summary PDF */}
         {isOrg && activeBatchObj && (
-          <div className="mb-4 px-4 py-3 rounded-xl bg-[var(--brand-blue-light)] border border-[var(--brand-blue)]/25 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-[var(--brand-blue)] font-semibold">
-              <Layers size={14} />
-              <span>
-                Viewing Batch: {formatBatchTitle(activeBatchObj.createdAt).dateDay} ·{" "}
-                {formatBatchTitle(activeBatchObj.createdAt).time}
-                {activeBatchObj.label ? ` — ${activeBatchObj.label}` : ""}
-              </span>
-              <span className="font-normal opacity-80">
-                ({displayedJobs.length} candidate{displayedJobs.length === 1 ? "" : "s"})
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                disabled={downloadingBatchId === activeBatchObj.id}
-                onClick={() => handleDownloadBatchSummary(activeBatchObj.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] text-white font-semibold hover:bg-blue-700 disabled:opacity-60 transition-colors"
-              >
-                {downloadingBatchId === activeBatchObj.id ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <FileDown size={13} />
+          <div className="mb-4 px-4 py-3.5 rounded-2xl bg-[var(--brand-blue-light)] border border-[var(--brand-blue)]/25 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-[var(--brand-blue)] font-semibold">
+                <Layers size={14} />
+                <span>
+                  Viewing Batch: {formatBatchTitle(activeBatchObj.createdAt).dateDay} ·{" "}
+                  {formatBatchTitle(activeBatchObj.createdAt).time}
+                  {activeBatchObj.label ? ` — ${activeBatchObj.label}` : ""}
+                </span>
+                <span className="font-normal opacity-80">
+                  ({displayedJobs.length} candidate{displayedJobs.length === 1 ? "" : "s"})
+                </span>
+                {rematchPollingJdId && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[11px]">
+                    <Loader2 size={11} className="animate-spin" /> Re-matching candidates...
+                  </span>
                 )}
-                <span>Download Batch Summary PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedBatchId(null)}
-                className="font-bold text-[var(--brand-blue)] hover:underline"
-              >
-                Show All
-              </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setJdModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 transition-colors"
+                >
+                  <Briefcase size={13} />
+                  <span>{activeBatchObj.jobDescription ? "Change JD & Re-Match" : "Attach JD & Match"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingBatchId === activeBatchObj.id}
+                  onClick={() => handleDownloadBatchSummary(activeBatchObj.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--brand-blue)] text-white font-semibold hover:bg-blue-700 disabled:opacity-60 transition-colors"
+                >
+                  {downloadingBatchId === activeBatchObj.id ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <FileDown size={13} />
+                  )}
+                  <span>Download Batch Summary PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBatchId(null)}
+                  className="font-bold text-[var(--brand-blue)] hover:underline"
+                >
+                  Show All
+                </button>
+              </div>
+            </div>
+
+            {activeBatchObj.jobDescription && (
+              <div className="pt-2 border-t border-[var(--brand-blue)]/15 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-indigo-800 inline-flex items-center gap-1 mr-1">
+                    <Briefcase size={12} /> Role: {activeBatchObj.jobDescription.title}
+                  </span>
+                  {(activeBatchObj.jobDescription.requiredSkills || []).slice(0, 8).map((skill) => (
+                    <span
+                      key={skill}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/80 text-indigo-700 border border-indigo-200"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+                {activeBatchObj.avgJdMatchScore != null && (
+                  <span className="text-[11px] font-semibold text-indigo-800">
+                    Avg JD Fit: {activeBatchObj.avgJdMatchScore}% · Strong Matches:{" "}
+                    {activeBatchObj.strongMatchCount ?? 0}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Separate Fit vs. Trust Ranking Slider Panel (shown when JD matching data is present) */}
+        {hasActiveJd && (
+          <div className="mb-6 bg-[var(--bg-surface)] border border-[var(--border)] rounded-2xl p-5 shadow-[var(--shadow-sm)]">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  <SlidersHorizontal size={15} className="text-indigo-600" />
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    Fit vs. Trust Ranking Weight
+                  </h3>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">
+                    {fitWeightPct}% JD Fit · {100 - fitWeightPct}% Forensic Trust
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 mt-2">
+                  <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
+                    Trust-First
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={fitWeightPct}
+                    onChange={(e) => setFitWeightPct(Number(e.target.value))}
+                    aria-label="JD Fit vs Forensic Trust weight slider"
+                    className="w-full max-w-md accent-indigo-600 cursor-pointer"
+                  />
+                  <span className="text-[11px] font-semibold text-indigo-700 whitespace-nowrap">
+                    Role-Fit First
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  {[
+                    { label: "Balanced (60/40)", val: 60 },
+                    { label: "Role-First (80/20)", val: 80 },
+                    { label: "Trust-First (30/70)", val: 30 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setFitWeightPct(preset.val)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                        fitWeightPct === preset.val
+                          ? "bg-indigo-600 text-white"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] mb-1">
+                    Sort By
+                  </div>
+                  <div className="flex gap-1.5">
+                    {(
+                      [
+                        { id: "combined", label: "Combined" },
+                        { id: "jdMatch", label: "JD Fit" },
+                        { id: "trust", label: "Trust" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSortBy(opt.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          sortBy === opt.id
+                            ? "bg-[var(--brand-blue)] text-white"
+                            : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] mb-1">
+                    Match Verdict
+                  </div>
+                  <div className="flex gap-1.5">
+                    {[
+                      { id: "ALL", label: "All" },
+                      { id: "STRONG_MATCH", label: "Strong Match" },
+                      { id: "GOOD_FIT_VERIFY_CLAIMS", label: "Verify Claims" },
+                    ].map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setVerdictFilter(v.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          verdictFilter === v.id
+                            ? "bg-indigo-600 text-white"
+                            : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -649,13 +1018,23 @@ function DashboardContent() {
 
         {/* Table */}
         <div className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-2xl shadow-[var(--shadow-sm)] overflow-hidden">
-          <div className="grid grid-cols-12 gap-4 px-6 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border)] text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider">
-            <div className="col-span-4">Candidate</div>
-            <div className="col-span-2">Status</div>
-            <div className="col-span-2">Trust Score</div>
-            <div className="col-span-2">Submitted</div>
-            <div className="col-span-2 text-right">Action</div>
-          </div>
+          {hasActiveJd ? (
+            <div className="grid grid-cols-12 gap-4 px-6 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border)] text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider">
+              <div className="col-span-3">Candidate</div>
+              <div className="col-span-3">JD Fit (Proven vs Claimed)</div>
+              <div className="col-span-2">Combined · Trust</div>
+              <div className="col-span-2">Verdict</div>
+              <div className="col-span-2 text-right">Action</div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-12 gap-4 px-6 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border)] text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider">
+              <div className="col-span-4">Candidate</div>
+              <div className="col-span-2">Status</div>
+              <div className="col-span-2">Trust Score</div>
+              <div className="col-span-2">Submitted</div>
+              <div className="col-span-2 text-right">Action</div>
+            </div>
+          )}
 
           {loading || loadingBatchJobs ? (
             <div className="px-6 py-16 text-center text-[var(--text-secondary)]">
@@ -688,11 +1067,124 @@ function DashboardContent() {
               }`;
               const email = job.candidate?.email || "N/A";
               const score = job.report?.trustScore;
+              const jm = job.jdMatch;
+              const dynamicCombined =
+                jm && score != null
+                  ? computeDynamicCombinedScore(jm.jdMatchScore, score, fitWeightPct)
+                  : null;
               const date = new Date(job.createdAt).toLocaleDateString("en-IN", {
                 day: "numeric",
                 month: "short",
                 year: "numeric",
               });
+
+              if (hasActiveJd) {
+                return (
+                  <div
+                    key={job.id}
+                    className="grid grid-cols-12 gap-4 px-6 py-4 border-b border-[var(--border)] last:border-0 items-center hover:bg-[var(--bg-subtle)] transition-colors"
+                  >
+                    <div className="col-span-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center text-white text-sm font-bold shrink-0">
+                          {name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--text-primary)] text-sm truncate">
+                            {name}
+                          </p>
+                          <p className="text-xs text-[var(--text-secondary)] truncate">{email}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="col-span-3">
+                      {jm ? (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="font-bold text-indigo-700">
+                              {jm.jdMatchScore}% Fit
+                            </span>
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              {jm.matchedRequiredCount}/{jm.totalRequiredCount} req
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-[var(--border)] overflow-hidden flex">
+                            <div
+                              style={{ width: `${Math.min(100, jm.verifiedMatchScore)}%` }}
+                              className="bg-emerald-500 h-full"
+                              title={`Proven by evidence: ${jm.verifiedMatchScore}%`}
+                            />
+                            <div
+                              style={{
+                                width: `${Math.min(
+                                  100 - Math.min(100, jm.verifiedMatchScore),
+                                  jm.claimedOnlyScore
+                                )}%`,
+                              }}
+                              className="bg-amber-400 h-full"
+                              title={`Claimed on resume only: ${jm.claimedOnlyScore}%`}
+                            />
+                          </div>
+                          <div className="flex items-center gap-2 mt-1 text-[10px] text-[var(--text-tertiary)]">
+                            <span className="text-emerald-700 font-medium">
+                              {jm.verifiedMatchScore}% proven
+                            </span>
+                            <span>·</span>
+                            <span className="text-amber-700 font-medium">
+                              {jm.claimedOnlyScore}% claimed
+                            </span>
+                          </div>
+                        </div>
+                      ) : job.status === "COMPLETED" ? (
+                        <span className="text-xs text-[var(--text-tertiary)]">
+                          {rematchPollingJdId ? "Matching..." : "No JD match yet"}
+                        </span>
+                      ) : (
+                        <StatusBadge status={job.status} />
+                      )}
+                    </div>
+
+                    <div className="col-span-2">
+                      <div className="flex items-center gap-2.5">
+                        {dynamicCombined != null ? (
+                          <ScoreRing score={dynamicCombined} />
+                        ) : score != null ? (
+                          <ScoreRing score={score} />
+                        ) : (
+                          <span className="text-xs text-[var(--text-tertiary)]">—</span>
+                        )}
+                        {score != null && (
+                          <div className="text-[11px] leading-tight">
+                            <div className="font-bold text-[var(--text-primary)]">
+                              {dynamicCombined != null ? `${dynamicCombined} comb` : `${score} trust`}
+                            </div>
+                            <div className="text-[var(--text-secondary)]">Trust: {score}</div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="col-span-2">
+                      {jm ? <VerdictBadge verdict={jm.verdict} /> : <StatusBadge status={job.status} />}
+                    </div>
+
+                    <div className="col-span-2 flex justify-end">
+                      {job.status === "COMPLETED" ? (
+                        <Link href={`/report/${job.id}`}>
+                          <button className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--brand-blue)] text-white rounded-lg text-xs font-semibold hover:bg-blue-700 transition-colors">
+                            View Report <ChevronRight size={12} />
+                          </button>
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-[var(--text-tertiary)]">
+                          {job.status === "FAILED" ? "Failed" : "In Progress..."}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div
@@ -744,6 +1236,176 @@ function DashboardContent() {
           )}
         </div>
       </div>
+
+      {/* Attach / Replace Job Description Modal (Re-Match Existing Batch) */}
+      {jdModalOpen && activeBatchObj && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-3xl shadow-2xl max-w-lg w-full p-6 sm:p-7">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600 mb-1">
+                  <Briefcase size={13} />
+                  <span>Evidence-Weighted Role Matching</span>
+                </div>
+                <h3 className="text-lg font-bold text-[var(--text-primary)]">
+                  {activeBatchObj.jobDescription ? "Change Job Description & Re-Match" : "Attach Job Description to Batch"}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  Reuses existing GitHub, academic, and certificate evidence — no re-scraping needed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setJdModalOpen(false)}
+                className="p-1.5 rounded-lg text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setJdModalMode("file")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                    jdModalMode === "file"
+                      ? "bg-[var(--brand-blue)] text-white"
+                      : "bg-[var(--bg-subtle)] border border-[var(--border)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <Upload size={13} />
+                  Upload File (PDF, DOCX, TXT)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJdModalMode("text")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                    jdModalMode === "text"
+                      ? "bg-[var(--brand-blue)] text-white"
+                      : "bg-[var(--bg-subtle)] border border-[var(--border)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <ClipboardList size={13} />
+                  Paste JD Text
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  Role Title (Optional — auto-detected from JD)
+                </label>
+                <input
+                  type="text"
+                  value={jdModalTitle}
+                  onChange={(e) => setJdModalTitle(e.target.value)}
+                  placeholder="e.g., Full-Stack TypeScript Engineer"
+                  className="w-full bg-[var(--bg-subtle)] border border-[var(--border)] focus:border-[var(--brand-blue)] rounded-xl py-2 px-3.5 text-sm text-[var(--text-primary)] outline-none"
+                />
+              </div>
+
+              {jdModalMode === "file" ? (
+                jdModalFile ? (
+                  <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[var(--bg-subtle)] border border-indigo-300 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText size={15} className="text-indigo-600 shrink-0" />
+                      <span className="font-semibold text-[var(--text-primary)] truncate">
+                        {jdModalFile.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setJdModalFile(null)}
+                      className="text-[var(--text-tertiary)] hover:text-red-600 p-1"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative border-2 border-dashed border-indigo-300 hover:border-[var(--brand-blue)] rounded-xl p-6 text-center bg-[var(--bg-subtle)]">
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setJdModalFile(f);
+                        e.target.value = "";
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Click or drop Job Description file here
+                    </p>
+                    <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                      Supports PDF, DOCX, TXT, or Markdown
+                    </p>
+                  </div>
+                )
+              ) : (
+                <textarea
+                  rows={6}
+                  value={jdModalText}
+                  onChange={(e) => setJdModalText(e.target.value)}
+                  placeholder="Paste the Job Description here (minimum 40 characters)..."
+                  className="w-full bg-[var(--bg-subtle)] border border-[var(--border)] focus:border-[var(--brand-blue)] rounded-xl py-2.5 px-3.5 text-sm text-[var(--text-primary)] outline-none resize-y"
+                />
+              )}
+
+              {/* Credit usage notice */}
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+                <span>
+                  Re-matching consumes{" "}
+                  <strong>
+                    {Math.max(
+                      1,
+                      (batchScopedJobs || []).filter((j) => j.status === "COMPLETED").length
+                    )}{" "}
+                    credit
+                    {Math.max(
+                      1,
+                      (batchScopedJobs || []).filter((j) => j.status === "COMPLETED").length
+                    ) === 1
+                      ? ""
+                      : "s"}
+                  </strong>{" "}
+                  (1 per verified candidate).
+                </span>
+                <span className="font-mono font-semibold shrink-0">
+                  {billing.credits === "Unlimited" ? "Unlimited" : `${billing.credits} left`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setJdModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isRematching}
+                  onClick={handleRematchBatchJd}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold transition-colors"
+                >
+                  {isRematching ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>Parsing &amp; Queuing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Briefcase size={14} />
+                      <span>Match Candidates</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

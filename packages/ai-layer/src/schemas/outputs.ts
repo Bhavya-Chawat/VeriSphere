@@ -70,3 +70,37 @@ export const InterviewQuestionSchema = z.object({
 export const GeneratedQuestionsListSchema = z.object({
   questions: z.array(InterviewQuestionSchema)
 });
+
+export const ParsedJobRequirementsSchema = z.object({
+  title: z.string(),
+  seniority: z.string().optional(),
+  minYearsExperience: z.number().nullable().optional(),
+  requiredSkills: z.array(z.string()).default([]),
+  preferredSkills: z.array(z.string()).default([]),
+  educationRequirements: z.array(z.string()).default([]),
+  domainKeywords: z.array(z.string()).default([]),
+  responsibilitiesSummary: z.string().default(""),
+});
+
+export const RequirementEvidenceMatchSchema = z.object({
+  requirement: z.string(),
+  category: z.enum(["REQUIRED_SKILL", "PREFERRED_SKILL", "EXPERIENCE", "EDUCATION", "DOMAIN"]),
+  evidenceStatus: z.enum(["VERIFIED", "PARTIAL", "CLAIMED_ONLY", "MISSING", "CONTRADICTORY"]),
+  evidenceSource: z.enum(["GITHUB", "CERTIFICATE", "ACADEMIC", "RESUME", "NONE"]),
+  matchedArtifact: z.string().optional(),
+  notes: z.string(),
+});
+
+export const JdInterviewQuestionSchema = z.object({
+  question: z.string(),
+  targetedRequirement: z.string(),
+  reason: z.string(),
+});
+
+export const JdMatchOutputSchema = z.object({
+  requirementMatches: z.array(RequirementEvidenceMatchSchema).default([]),
+  missingCriticalSkills: z.array(z.string()).default([]),
+  fitSummary: z.string().default(""),
+  tailoredInterviewQuestions: z.array(JdInterviewQuestionSchema).default([]),
+});
+

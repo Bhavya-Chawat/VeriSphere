@@ -174,4 +174,89 @@ export interface SemanticMatchResult {
   notes: string;
 }
 
+// --- JOB DESCRIPTION & EVIDENCE-WEIGHTED MATCHING ---
+
+export type RequirementEvidenceStatus =
+  | "VERIFIED"
+  | "PARTIAL"
+  | "CLAIMED_ONLY"
+  | "MISSING"
+  | "CONTRADICTORY";
+
+export type RequirementCategory =
+  | "REQUIRED_SKILL"
+  | "PREFERRED_SKILL"
+  | "EXPERIENCE"
+  | "EDUCATION"
+  | "DOMAIN";
+
+export type RequirementEvidenceSource =
+  | "GITHUB"
+  | "CERTIFICATE"
+  | "ACADEMIC"
+  | "RESUME"
+  | "NONE";
+
+export type MatchVerdictType =
+  | "STRONG_MATCH"
+  | "GOOD_FIT_VERIFY_CLAIMS"
+  | "PARTIAL_MATCH"
+  | "LOW_MATCH";
+
+export interface ParsedJobRequirements {
+  title: string;
+  seniority?: string;
+  minYearsExperience?: number | null;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  educationRequirements: string[];
+  domainKeywords: string[];
+  responsibilitiesSummary: string;
+}
+
+export interface RequirementEvidenceMatch {
+  requirement: string;
+  category: RequirementCategory;
+  evidenceStatus: RequirementEvidenceStatus;
+  evidenceSource: RequirementEvidenceSource;
+  matchedArtifact?: string;
+  notes: string;
+}
+
+export interface JdInterviewQuestion {
+  question: string;
+  targetedRequirement: string;
+  reason: string;
+}
+
+export interface JobDescriptionDTO {
+  id: string;
+  orgEmail?: string | null;
+  title: string;
+  fileName?: string | null;
+  rawText?: string;
+  requirements: ParsedJobRequirements;
+  createdAt: Date | string;
+}
+
+export interface JdMatchResultDTO {
+  id: string;
+  jobId: string;
+  jobDescriptionId: string;
+  jdMatchScore: number;
+  verifiedMatchScore: number;
+  claimedOnlyScore: number;
+  combinedScore: number;
+  verdict: MatchVerdictType;
+  matchedRequiredCount: number;
+  totalRequiredCount: number;
+  requirementMatches: RequirementEvidenceMatch[];
+  missingCriticalSkills: string[];
+  tailoredInterviewQuestions: JdInterviewQuestion[];
+  fitSummary: string;
+  jobDescription?: JobDescriptionDTO;
+  createdAt: Date | string;
+}
+
 export * from "./forensics";
+
