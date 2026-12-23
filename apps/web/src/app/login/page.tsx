@@ -433,13 +433,16 @@ function LoginFormContent() {
           <form onSubmit={handleEmailAuth} className="space-y-3.5">
             {mode === "signup" && (
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="login-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   Full Name
                 </label>
                 <div className="relative flex items-center">
                   <User className="absolute left-3.5 text-[var(--text-tertiary)] w-4 h-4" />
                   <input
+                    id="login-name"
+                    name="name"
                     type="text"
+                    autoComplete="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Abhijay M S"
@@ -451,13 +454,16 @@ function LoginFormContent() {
             )}
 
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+              <label htmlFor="login-email" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 Email Address
               </label>
               <div className="relative flex items-center">
                 <Mail className="absolute left-3.5 text-[var(--text-tertiary)] w-4 h-4" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
@@ -468,13 +474,16 @@ function LoginFormContent() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+              <label htmlFor="login-password" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 Password
               </label>
               <div className="relative flex items-center">
                 <Lock className="absolute left-3.5 text-[var(--text-tertiary)] w-4 h-4" />
                 <input
+                  id="login-password"
+                  name="password"
                   type="password"
+                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"

@@ -218,22 +218,13 @@ export default function VerifyPage() {
       return;
     }
 
-    // Check & deduct 1 verification credit before launching pipeline
-    const creditCheck = consumeCredits(1);
-    if (!creditCheck.allowed) {
+    // Pre-check verification credit before launching pipeline (deducted only after intake succeeds)
+    if (billing.credits !== "Unlimited" && billing.credits < 1) {
       toast.error(
         "No verification credits remaining. Upgrade your plan to run more verifications."
       );
       router.push("/pricing?reason=limit_reached");
       return;
-    }
-
-    if (creditCheck.remaining !== "Unlimited") {
-      toast.info(
-        `1 verification credit used. ${creditCheck.remaining} credit${
-          creditCheck.remaining === 1 ? "" : "s"
-        } remaining this month.`
-      );
     }
 
     setIsProcessing(true);
@@ -316,10 +307,27 @@ export default function VerifyPage() {
       useVerisphereStore.getState().clearDashboardData();
 
       const data = await res.json();
+      const creditResult = consumeCredits(1);
+      if (creditResult.remaining !== "Unlimited") {
+        toast.info(
+          `1 verification credit used. ${creditResult.remaining} credit${
+            creditResult.remaining === 1 ? "" : "s"
+          } remaining this month.`
+        );
+      }
+
       const jobId = data.jobId;
       setProgress(30);
 
+      let pollAttempts = 0;
       const pollInterval = setInterval(async () => {
+        pollAttempts += 1;
+        if (pollAttempts > 75) {
+          clearInterval(pollInterval);
+          setGeneralError("Verification timed out. Please check the Dashboard for job status.");
+          setIsProcessing(false);
+          return;
+        }
         try {
           setProgress((p) => Math.min(p + 5, 90));
           const statusRes = await fetch(
@@ -403,10 +411,9 @@ export default function VerifyPage() {
       }
     }
 
-    const creditCheck = consumeCredits(bulkFiles.length);
-    if (!creditCheck.allowed) {
+    if (billing.credits !== "Unlimited" && billing.credits < bulkFiles.length) {
       toast.error(
-        `This batch requires ${bulkFiles.length} credits, but you only have ${creditCheck.remaining} remaining. Upgrade to continue.`
+        `This batch requires ${bulkFiles.length} credits, but you only have ${billing.credits} remaining. Upgrade to continue.`
       );
       router.push("/pricing?reason=limit_reached");
       return;
@@ -449,6 +456,9 @@ export default function VerifyPage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Bulk batch submission failed.");
       }
+
+      // Deduct credits only after backend accepts the batch
+      consumeCredits(bulkFiles.length);
 
       useVerisphereStore.getState().clearDashboardData();
 
@@ -511,7 +521,7 @@ export default function VerifyPage() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-subtle)]">
-      <div className="max-w-3xl mx-auto py-10 px-6">
+      <div className={`${activeBatchId ? "max-w-5xl" : "max-w-3xl"} mx-auto py-10 px-6 transition-all`}>
         {/* Credits & Account Banner */}
         <div className="mb-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
           <div className="flex items-center gap-3">
@@ -740,12 +750,12 @@ export default function VerifyPage() {
                     key={job.jobId}
                     className="p-4 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-semibold text-sm text-[var(--text-primary)] whitespace-nowrap">
                           {job.firstName} {job.lastName}
                         </span>
-                        <span className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
+                        <span className="text-[11px] font-mono text-[var(--text-tertiary)] truncate max-w-[220px]" title={job.fileName}>
                           ({job.fileName})
                         </span>
                       </div>

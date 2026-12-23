@@ -87,8 +87,8 @@ export const RequirementEvidenceMatchSchema = z.object({
   category: z.enum(["REQUIRED_SKILL", "PREFERRED_SKILL", "EXPERIENCE", "EDUCATION", "DOMAIN"]),
   evidenceStatus: z.enum(["VERIFIED", "PARTIAL", "CLAIMED_ONLY", "MISSING", "CONTRADICTORY"]),
   evidenceSource: z.enum(["GITHUB", "CERTIFICATE", "ACADEMIC", "RESUME", "NONE"]),
-  matchedArtifact: z.string().optional(),
-  notes: z.string(),
+  matchedArtifact: z.string().nullish().transform((v) => v ?? undefined),
+  notes: z.string().default(""),
 });
 
 export const JdInterviewQuestionSchema = z.object({

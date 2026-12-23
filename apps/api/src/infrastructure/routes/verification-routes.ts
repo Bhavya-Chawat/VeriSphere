@@ -26,10 +26,19 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-// Configure multer for PDF uploads (in memory)
+// Configure multer for PDF/DOCX uploads (in memory, 15MB per file cap)
 const upload = multer({
-  storage: multer.memoryStorage()
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 15 * 1024 * 1024,
+    files: 55,
+  },
 });
+
+function isPdfBuffer(buf?: Buffer): boolean {
+  if (!buf || buf.length < 4) return false;
+  return buf.subarray(0, 4).toString("ascii") === "%PDF";
+}
 
 function normalizeGithubUrl(rawUsername?: string, rawUrl?: string): string | undefined {
   const input = (rawUsername || rawUrl || "").trim();
@@ -79,6 +88,9 @@ export function createVerificationRouter(
    */
   router.post("/intake", upload.single("resumeFile"), async (req: Request, res: Response, next: NextFunction) => {
     try {
+      if (req.file && !isPdfBuffer(req.file.buffer)) {
+        throw new ValidationError("Uploaded resume must be a valid PDF file.");
+      }
       const githubUrl = normalizeGithubUrl(req.body.githubUsername, req.body.githubUrl);
 
       // Parse certificateAnalyses if provided as JSON string in FormData
@@ -1076,11 +1088,20 @@ export function createVerificationRouter(
   });
 
   // Global Error Handler for the verification router
-  router.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+  router.use((err: any, req: Request, res: Response, next: NextFunction) => {
     console.error(`[API ERROR] ${err.name}: ${err.message}`);
 
     if (err instanceof ValidationError) {
       return res.status(400).json({ error: err.message });
+    }
+    if (err?.name === "MulterError") {
+      const msg =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Uploaded file exceeds the 15MB size limit."
+          : err.code === "LIMIT_FILE_COUNT"
+          ? "Too many files uploaded in a single request."
+          : err.message || "Invalid file upload.";
+      return res.status(400).json({ error: msg });
     }
     if (err instanceof ResourceNotFoundError) {
       return res.status(404).json({ error: err.message });

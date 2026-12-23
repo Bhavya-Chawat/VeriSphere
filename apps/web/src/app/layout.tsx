@@ -20,6 +20,11 @@ const outfit = Outfit({
 export const metadata: Metadata = {
   title: "VeriSphere | Forensic Hiring Intelligence",
   description: "Cross-reference resume claims against GitHub evidence and certificate metadata to generate a structured candidate trust report.",
+  icons: {
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: "/logo.png",
+  },
 };
 
 export default function RootLayout({

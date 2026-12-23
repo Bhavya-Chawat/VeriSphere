@@ -15,15 +15,15 @@ import {
 
 export const EVIDENCE_MULTIPLIERS: Record<RequirementEvidenceStatus, number> = {
   VERIFIED: 1.0,
-  PARTIAL: 0.7,
-  CLAIMED_ONLY: 0.4,
+  PARTIAL: 0.75,
+  CLAIMED_ONLY: 0.45,
   MISSING: 0.0,
   CONTRADICTORY: -0.2,
 };
 
 export const CATEGORY_WEIGHTS: Record<RequirementCategory, number> = {
-  REQUIRED_SKILL: 0.6,
-  PREFERRED_SKILL: 0.2,
+  REQUIRED_SKILL: 0.65,
+  PREFERRED_SKILL: 0.15,
   EXPERIENCE: 0.12,
   DOMAIN: 0.03,
   EDUCATION: 0.05,
@@ -113,7 +113,7 @@ export class JdMatchCalculator {
         if (status === "VERIFIED") {
           catVerifiedSum += 1.0;
         } else if (status === "PARTIAL") {
-          catVerifiedSum += 0.7;
+          catVerifiedSum += 0.75;
         } else if (status === "CLAIMED_ONLY") {
           catClaimedSum += 1.0;
         }

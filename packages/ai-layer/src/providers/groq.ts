@@ -67,6 +67,7 @@ function compactGithubMetrics(metrics: any, ultraCompact: boolean = false): any 
  */
 const DEFAULT_GROQ_MODELS = [
   'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
   'qwen/qwen3.8-27b',
   'openai/gpt-oss-20b',
 ];
@@ -148,7 +149,7 @@ export class GroqAIProvider {
       errorMessage?: string;
     }) => void
   ): Promise<string> {
-    const maxAttempts = 5;
+    const maxAttempts = 8;
     let currentMessages = messages;
     const rateLimitedModels = new Set<string>();
     const totalChars = messages.reduce((sum, m) => sum + m.content.length, 0);
@@ -164,6 +165,7 @@ export class GroqAIProvider {
           messages: currentMessages,
           model,
           temperature: 0.1,
+          max_tokens: 4096,
           response_format: { type: 'json_object' },
         });
 
@@ -200,14 +202,22 @@ export class GroqAIProvider {
         });
         const status = error?.status;
         const retryAfterHeader = error?.headers?.['retry-after'];
+        const errorCode = error?.error?.error?.code || error?.error?.code || '';
         const isPayloadTooLarge = status === 413;
         const isRateLimited = status === 429;
         const isModelUnavailable = status === 404 || status === 503 || status === 500;
+        const isJsonValidateFailed =
+          status === 400 &&
+          (errorCode === 'json_validate_failed' ||
+            String(error?.message || '').includes('json_validate_failed'));
 
-        if ((isPayloadTooLarge || isRateLimited || isModelUnavailable) && attempt < maxAttempts) {
-          if (isPayloadTooLarge && buildUltraCompactUserPrompt) {
+        if (
+          (isPayloadTooLarge || isRateLimited || isModelUnavailable || isJsonValidateFailed) &&
+          attempt < maxAttempts
+        ) {
+          if ((isPayloadTooLarge || isJsonValidateFailed) && buildUltraCompactUserPrompt) {
             console.warn(
-              `[Groq AI] 413 payload too large on ${model}; switching to ultra-compact payload...`
+              `[Groq AI] ${status} (${errorCode || 'payload/json'}) on ${model}; switching to ultra-compact payload...`
             );
             currentMessages = [
               currentMessages[0],
@@ -215,16 +225,16 @@ export class GroqAIProvider {
             ];
           }
 
-          if (isRateLimited || isModelUnavailable) {
+          if (isRateLimited || isPayloadTooLarge || isModelUnavailable) {
             getBucketForModel(model).markDepleted();
-            rateLimitedModels.add(model);
           }
+          rateLimitedModels.add(model);
 
-          // If another Groq model bucket is still untested, switch to it immediately with 0ms delay!
+          // Immediately rotate to the next untested Groq model bucket with 0ms delay!
           const hasUntestedModel = this.models.some((m) => !rateLimitedModels.has(m));
-          if (hasUntestedModel && !isPayloadTooLarge) {
+          if (hasUntestedModel) {
             console.warn(
-              `[Groq AI] ${model} returned ${status}; immediately rotating to another Groq model bucket...`
+              `[Groq AI] ${model} returned ${status}${errorCode ? ` (${errorCode})` : ''}; immediately rotating to another Groq model bucket...`
             );
             continue;
           }
@@ -235,7 +245,7 @@ export class GroqAIProvider {
             : Math.min(2000 * attempt, 10000);
 
           console.warn(
-            `[Groq AI] Rate limit / TPM (${status}) on attempt ${attempt}/${maxAttempts}. Waiting ${Math.round(waitMs / 1000)}s before retry...`
+            `[Groq AI] All Groq model buckets hit limits (${status}) on attempt ${attempt}/${maxAttempts}. Waiting ${Math.round(waitMs / 1000)}s before resetting pool...`
           );
           await sleep(waitMs);
           rateLimitedModels.clear();

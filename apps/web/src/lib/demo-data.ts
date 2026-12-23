@@ -71,25 +71,43 @@ export const demoJobData = {
       {
         name: "react-ecommerce-dashboard",
         description: "A full-stack admin dashboard for e-commerce.",
+        language: "TypeScript",
         primaryLanguage: "TypeScript",
         stars: 45,
-        recentCommits: 120,
+        commits: 120,
+        recentCommits: [
+          "feat(checkout): add optimistic cart sync with Redux Toolkit",
+          "refactor(hooks): memoize product filter pipeline",
+          "test(orders): add integration specs for webhook reconciliation",
+        ],
         lastUpdated: new Date().toISOString()
       },
       {
         name: "express-microservices-auth",
         description: "Authentication service built with Node.js.",
+        language: "JavaScript",
         primaryLanguage: "JavaScript",
         stars: 12,
-        recentCommits: 85,
+        commits: 85,
+        recentCommits: [
+          "feat(jwt): rotate refresh tokens with Redis denylist",
+          "chore(docker): multi-stage production Dockerfile and compose",
+          "fix(rate-limit): tighten brute-force lockouts on /auth/login",
+        ],
         lastUpdated: new Date(Date.now() - 864000000).toISOString()
       },
       {
         name: "graphql-apollo-server",
         description: "GraphQL API for social media application.",
+        language: "TypeScript",
         primaryLanguage: "TypeScript",
         stars: 32,
-        recentCommits: 210,
+        commits: 210,
+        recentCommits: [
+          "perf(dataloaders): batch nested user profile resolvers",
+          "feat(schema): add cursor-based feed pagination",
+          "fix(subscriptions): clean up WebSocket listeners on disconnect",
+        ],
         lastUpdated: new Date(Date.now() - 1728000000).toISOString()
       }
     ]

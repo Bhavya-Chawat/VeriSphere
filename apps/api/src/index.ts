@@ -173,6 +173,15 @@ app.use("/api/forensics", createForensicsRouter());
 // Global Error Handler
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   console.error("[Global Error]", err);
+  if (err?.name === "MulterError") {
+    const msg =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Uploaded file exceeds the 15MB size limit."
+        : err.code === "LIMIT_FILE_COUNT"
+        ? "Too many files uploaded in a single request."
+        : err.message || "Invalid file upload.";
+    return res.status(400).json({ success: false, error: msg });
+  }
   res.status(err.status || 500).json({
     success: false,
     error: err.message || "Internal Server Error",

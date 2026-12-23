@@ -231,12 +231,12 @@ export function VeriSphereDashboardPreview() {
     })
       .then(res => {
         if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
+          return null;
         }
         return res.json();
       })
       .then(data => {
-        if (data && data.length > 0) {
+        if (Array.isArray(data) && data.length > 0) {
           const job = data[0];
           const name = `${job.candidate.firstName} ${job.candidate.lastName}`;
           let skills = ["React", "TypeScript", "Node.js"];
@@ -263,7 +263,9 @@ export function VeriSphereDashboardPreview() {
           });
         }
       })
-      .catch(err => console.error("Failed to fetch dashboard data:", err));
+      .catch(() => {
+        // Silently keep default preview data if API/DB is unavailable
+      });
   }, []);
 
   // Build phases
@@ -649,11 +651,12 @@ export function VeriSphereDashboardPreview() {
                 {/* Animated SVG connector paths (desktop) */}
                 <div className="hidden lg:block absolute top-0 -left-8 w-8 h-full z-0 pointer-events-none">
                   <svg className="w-full h-full" viewBox="0 0 32 300" fill="none" preserveAspectRatio="none">
+                    {/* Path 1: To GitHub Evidence (top cell) */}
                     <path d="M 0 150 Q 16 150 32 50" stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="3 3" />
                     <motion.path
                       d="M 0 150 Q 16 150 32 50"
                       stroke="var(--brand-blue)"
-                      strokeWidth="2"
+                      strokeWidth={hoveredCard === "github" ? 2.5 : 2}
                       strokeLinecap="round"
                       strokeDasharray="120"
                       initial={{ strokeDashoffset: 120, opacity: 0 }}
@@ -661,35 +664,93 @@ export function VeriSphereDashboardPreview() {
                       transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
                     />
                     {showConn1 && (
-                      <motion.circle r="3" fill="var(--brand-blue)"
-                        animate={{ opacity: [0, 1, 0], cx: [0, 16, 32], cy: [150, 150, 50] }}
-                        transition={{ duration: 1, ease: "easeInOut", repeat: 2 }}
+                      <motion.circle
+                        r="3"
+                        cx={0}
+                        cy={150}
+                        fill="var(--brand-blue)"
+                        initial={{ opacity: 0, cx: 0, cy: 150 }}
+                        animate={{
+                          opacity: [0, 1, 1, 0],
+                          cx: [0, 8, 16, 24, 32],
+                          cy: [150, 144, 125, 94, 50],
+                        }}
+                        transition={{
+                          duration: 1.1,
+                          ease: "easeInOut",
+                          repeat: Infinity,
+                          repeatDelay: 2.2,
+                        }}
                       />
                     )}
 
+                    {/* Path 2: To Resume Semantic Consistency (middle cell) */}
                     <path d="M 0 150 H 32" stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="3 3" />
                     <motion.path
                       d="M 0 150 H 32"
                       stroke="var(--brand-blue)"
-                      strokeWidth="2"
+                      strokeWidth={hoveredCard === "resume" ? 2.5 : 2}
                       strokeLinecap="round"
                       strokeDasharray="32"
                       initial={{ strokeDashoffset: 32, opacity: 0 }}
                       animate={showConn2 ? { strokeDashoffset: 0, opacity: 1 } : {}}
                       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                     />
+                    {showConn2 && (
+                      <motion.circle
+                        r="3"
+                        cx={0}
+                        cy={150}
+                        fill="var(--brand-blue)"
+                        initial={{ opacity: 0, cx: 0, cy: 150 }}
+                        animate={{
+                          opacity: [0, 1, 1, 0],
+                          cx: [0, 8, 16, 24, 32],
+                          cy: [150, 150, 150, 150, 150],
+                        }}
+                        transition={{
+                          duration: 0.9,
+                          delay: 0.7,
+                          ease: "easeInOut",
+                          repeat: Infinity,
+                          repeatDelay: 2.4,
+                        }}
+                      />
+                    )}
 
+                    {/* Path 3: To Certificate Cryptographic Proof (bottom cell) */}
                     <path d="M 0 150 Q 16 150 32 250" stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="3 3" />
                     <motion.path
                       d="M 0 150 Q 16 150 32 250"
                       stroke="var(--brand-blue)"
-                      strokeWidth="2"
+                      strokeWidth={hoveredCard === "cert" ? 2.5 : 2}
                       strokeLinecap="round"
                       strokeDasharray="120"
                       initial={{ strokeDashoffset: 120, opacity: 0 }}
                       animate={showConn3 ? { strokeDashoffset: 0, opacity: 1 } : {}}
                       transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
                     />
+                    {showConn3 && (
+                      <motion.circle
+                        r="3"
+                        cx={0}
+                        cy={150}
+                        fill="var(--brand-blue)"
+                        initial={{ opacity: 0, cx: 0, cy: 150 }}
+                        animate={{
+                          opacity: [0, 1, 1, 0],
+                          cx: [0, 8, 16, 24, 32],
+                          cy: [150, 156, 175, 206, 250],
+                        }}
+                        transition={{
+                          duration: 1.1,
+                          delay: 1.4,
+                          ease: "easeInOut",
+                          repeat: Infinity,
+                          repeatDelay: 2.2,
+                        }}
+                      />
+                    )}
                   </svg>
                 </div>
 

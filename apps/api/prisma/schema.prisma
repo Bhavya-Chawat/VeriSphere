@@ -133,25 +133,93 @@ model CandidateSkill {
   @@id([candidateId, skillId, source])
 }
 
+enum MatchVerdict {
+  STRONG_MATCH
+  GOOD_FIT_VERIFY_CLAIMS
+  PARTIAL_MATCH
+  LOW_MATCH
+}
+
+model JobDescription {
+  id               String              @id @default(uuid())
+  orgEmail         String?
+  title            String
+  fileName         String?
+  rawText          String
+  requirementsJson String
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  batches          VerificationBatch[]
+  matches          JobMatchResult[]
+
+  @@index([orgEmail])
+  @@index([createdAt])
+}
+
+model VerificationBatch {
+  id               String            @id @default(uuid())
+  orgEmail         String?
+  label            String?
+  jobDescriptionId String?
+  createdAt        DateTime          @default(now())
+  jobDescription   JobDescription?   @relation(fields: [jobDescriptionId], references: [id], onDelete: SetNull)
+  jobs             VerificationJob[]
+
+  @@index([createdAt])
+  @@index([orgEmail])
+  @@index([jobDescriptionId])
+}
+
 model VerificationJob {
-  id                  String        @id @default(uuid())
+  id                  String             @id @default(uuid())
   candidateId         String
-  status              JobStatus     @default(QUEUED)
-  startedAt           DateTime      @default(now())
+  batchId             String?
+  ownerEmail          String?
+  status              JobStatus          @default(QUEUED)
+  startedAt           DateTime           @default(now())
   completedAt         DateTime?
   certificateDataJson String?
-  createdAt           DateTime      @default(now())
+  createdAt           DateTime           @default(now())
   errorMsg            String?
   githubMetricsJson   String?
   resumeDataJson      String?
   mongoRef            String?
   report              AuditReport?
+  jdMatch             JobMatchResult?
   certificates        Certificate[]
-  candidate           Candidate     @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  candidate           Candidate          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  batch               VerificationBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@index([candidateId])
+  @@index([batchId])
+  @@index([ownerEmail])
   @@index([status])
   @@index([status, createdAt])
+}
+
+model JobMatchResult {
+  id                     String          @id @default(uuid())
+  jobId                  String          @unique
+  jobDescriptionId       String
+  jdMatchScore           Int
+  verifiedMatchScore     Int
+  claimedOnlyScore       Int
+  combinedScore          Int
+  verdict                MatchVerdict
+  matchedRequiredCount   Int             @default(0)
+  totalRequiredCount     Int             @default(0)
+  requirementMatchesJson String
+  missingCriticalSkills  String[]
+  interviewQuestionsJson String?
+  fitSummary             String
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  job                    VerificationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobDescription         JobDescription  @relation(fields: [jobDescriptionId], references: [id], onDelete: Cascade)
+
+  @@index([jobDescriptionId])
+  @@index([combinedScore])
+  @@index([jdMatchScore])
 }
 
 model AuditReport {

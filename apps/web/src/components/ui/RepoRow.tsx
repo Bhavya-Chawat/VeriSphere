@@ -6,8 +6,12 @@ import { LineChart, Line, ResponsiveContainer, YAxis } from 'recharts';
 import { motion, AnimatePresence } from "framer-motion";
 import { expandCollapse } from "@/lib/motion-variants";
 
-export function RepoRow({ repoName, language, commits, date, skills, sparklineData, recentCommits }: any) {
+export function RepoRow({ repoName, repoUrl, language, commits, date, skills, sparklineData, recentCommits }: any) {
   const [expanded, setExpanded] = useState(false);
+  const safeCommits = typeof commits === "number" && Number.isFinite(commits) ? commits : 0;
+  const safeRecentCommits: string[] = Array.isArray(recentCommits)
+    ? recentCommits.filter((c: any) => typeof c === "string" && c.trim().length > 0)
+    : [];
 
   return (
     <div className="border-b border-[var(--border)] last:border-0 hover:bg-[var(--bg-subtle)] transition-colors">
@@ -16,13 +20,25 @@ export function RepoRow({ repoName, language, commits, date, skills, sparklineDa
         onClick={() => setExpanded(!expanded)}
       >
         <div className="flex-1 grid grid-cols-12 gap-4 items-center">
-          <div className="col-span-3 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] flex items-center justify-center shadow-sm">
+          <div className="col-span-3 flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface)] border border-[var(--border)] flex items-center justify-center shadow-sm shrink-0">
               <Github size={14} className="text-[var(--text-primary)]" />
             </div>
-            <a href="#" className="font-semibold text-sm text-[var(--text-primary)] hover:text-[var(--brand-blue)] hover:underline truncate transition-colors" onClick={(e) => e.stopPropagation()}>
-              {repoName}
-            </a>
+            {repoUrl ? (
+              <a
+                href={repoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-sm text-[var(--text-primary)] hover:text-[var(--brand-blue)] hover:underline truncate transition-colors"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {repoName}
+              </a>
+            ) : (
+              <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                {repoName}
+              </span>
+            )}
           </div>
           <div className="col-span-2 flex items-center gap-2">
             {language && language !== "Unknown" ? (
@@ -36,7 +52,7 @@ export function RepoRow({ repoName, language, commits, date, skills, sparklineDa
           </div>
           <div className="col-span-2 flex items-center gap-1.5 text-sm text-[var(--text-primary)] font-mono">
             <GitCommit size={14} className="text-[var(--text-tertiary)]" />
-            {commits.toLocaleString()}
+            {safeCommits.toLocaleString()}
           </div>
           <div className="col-span-2 text-xs text-[var(--text-secondary)]">
             {date}
@@ -105,8 +121,8 @@ export function RepoRow({ repoName, language, commits, date, skills, sparklineDa
                     <GitCommit size={14} /> Recent Evidence Log
                   </h5>
                   <div className="relative pl-3 space-y-3 before:absolute before:inset-y-0 before:left-[5px] before:w-px before:bg-[var(--border)]">
-                    {recentCommits && recentCommits.length > 0 ? (
-                      recentCommits.slice(0, 4).map((msg: string, i: number) => (
+                    {safeRecentCommits.length > 0 ? (
+                      safeRecentCommits.slice(0, 4).map((msg: string, i: number) => (
                         <div key={i} className="relative text-xs text-[var(--text-primary)]">
                           <span className="absolute -left-[15px] top-1.5 w-1.5 h-1.5 rounded-full bg-[var(--border-strong)]" />
                           <span className="truncate block font-mono bg-[var(--bg-page)] p-1.5 rounded border border-[var(--border)]" title={msg}>

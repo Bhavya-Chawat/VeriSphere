@@ -192,14 +192,17 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
   // Calculate dynamic pie chart data
   const languageCounts: Record<string, number> = {};
   githubMetrics.analyzedRepos?.forEach((r: any) => {
-    if (r.language) {
-      languageCounts[r.language] = (languageCounts[r.language] || 0) + r.commits;
+    const lang = r.language || r.primaryLanguage;
+    const count = typeof r.commits === "number" ? r.commits : 0;
+    if (lang && count > 0) {
+      languageCounts[lang] = (languageCounts[lang] || 0) + count;
     }
   });
+  const totalLangCommits = Object.values(languageCounts).reduce((a, b) => a + b, 0) || 1;
   
   const pieData = Object.keys(languageCounts).map(lang => ({
     name: lang,
-    value: Math.round((languageCounts[lang] / (githubMetrics.totalCommitsCollected || 1)) * 100)
+    value: Math.round((languageCounts[lang] / totalLangCommits) * 100)
   })).sort((a,b) => b.value - a.value).slice(0,4);
 
   const handleDownloadPDF = async () => {
@@ -268,7 +271,7 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <motion.div whileHover={{ x: -2 }} whileTap={{ scale: 0.95 }}>
-              <Link href="/verify" className="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors">
+              <Link href="/dashboard" className="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors" title="Back to Dashboard">
                 <ArrowLeft size={20} />
               </Link>
             </motion.div>
@@ -588,12 +591,18 @@ export default function ReportPage({ params }: { params: Promise<{ id: string }>
                         .filter((m: any) => m.matchedRepo === repo.name || m.matchedRepo?.includes(repo.name))
                         .map((m: any) => m.claimedSkill);
                       
+                      const baseGithubUrl = candidate?.githubUrl
+                        ? String(candidate.githubUrl).replace(/\/+$/, "")
+                        : "";
+                      const repoUrl = repo.url || (baseGithubUrl && repo.name ? `${baseGithubUrl}/${repo.name}` : undefined);
+
                       return (
                         <RepoRow 
                           key={i} 
                           repoName={repo.name} 
-                          language={repo.language || "Unknown"} 
-                          commits={repo.commits} 
+                          repoUrl={repoUrl}
+                          language={repo.language || repo.primaryLanguage || "Unknown"} 
+                          commits={repo.commits ?? 0} 
                           date="Recently" 
                           skills={mappedSkills.length > 0 ? mappedSkills : []} 
                           sparklineData={[]} 

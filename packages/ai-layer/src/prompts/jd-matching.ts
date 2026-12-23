@@ -69,9 +69,15 @@ Category options: "REQUIRED_SKILL", "PREFERRED_SKILL", "EXPERIENCE", "EDUCATION"
 Evidence Source options: "GITHUB", "CERTIFICATE", "ACADEMIC", "RESUME", "NONE".
 
 INSTRUCTIONS:
-1. Include an entry in requirementMatches for EVERY item in requiredSkills (as REQUIRED_SKILL) and preferredSkills (as PREFERRED_SKILL), plus 1 entry for overall experience fit (as EXPERIENCE) if minYearsExperience or seniority is specified, and 1 entry for education fit (as EDUCATION) if educationRequirements is non-empty.
-2. When a skill appears in githubMetrics.verifiedSkills, githubMetrics.verifiedLanguages, or analyzedRepos[].technologies, or has a STRONG semantic match, mark it VERIFIED with evidenceSource "GITHUB" and cite the repo in matchedArtifact.
-3. For developer tools/concepts that don't leave standalone repos (e.g., Git, Agile, CI/CD, System Design), mark PARTIAL or VERIFIED if supported by active multi-commit repos or relevant project evidence; otherwise CLAIMED_ONLY.
-4. List any REQUIRED_SKILL with status MISSING or CONTRADICTORY in missingCriticalSkills.
-5. Generate up to 3 tailoredInterviewQuestions specifically targeting CLAIMED_ONLY, PARTIAL, or MISSING required skills so recruiters know exactly what to probe.
+1. You MUST include an entry in requirementMatches for EVERY SINGLE item in requiredSkills (as REQUIRED_SKILL) and EVERY SINGLE item in preferredSkills (as PREFERRED_SKILL) — NEVER omit or truncate any skill. Also include 1 entry for EXPERIENCE if minYearsExperience or seniority is specified, and 1 entry for EDUCATION if educationRequirements is non-empty.
+2. Canonical equivalents count as VERIFIED when proven in GitHub repos or STRONG semantic matches:
+   - HTML / web repos satisfy HTML5; CSS / Tailwind / SCSS satisfies CSS.
+   - PostgreSQL, MySQL, SQLite, Prisma, or Supabase satisfies SQL.
+   - Express, FastAPI, Flask, Django, NestJS, Spring Boot, or Next.js API routes satisfy REST APIs.
+   - TypeScript satisfies JavaScript; Express / Next.js backend repos satisfy Node.js.
+   - Active multi-commit GitHub repos satisfy Git.
+3. Transferable skills count as PARTIAL (with evidenceSource "GITHUB") when the candidate proves a closely related technology in the same category — especially for Intern/Junior roles (e.g., React/Next.js/Vue for Angular; Python/TypeScript/C++ backend repos for Java; GitHub Actions/CI scripts for Jenkins; automated test suites for Test-Driven Development).
+4. Keep each "notes" field concise (under 12 words) so the full JSON never truncates.
+5. List any REQUIRED_SKILL with status MISSING or CONTRADICTORY in missingCriticalSkills.
+6. Generate up to 3 tailoredInterviewQuestions specifically targeting CLAIMED_ONLY, PARTIAL, or MISSING required skills so recruiters know exactly what to probe.
 `;

@@ -300,6 +300,7 @@ function DashboardContent() {
 
   // Fetch exact batch records when a specific batch card is selected (scoped to current user)
   useEffect(() => {
+    setVerdictFilter("ALL");
     if (!apiKey || !currentUserEmail) return;
     if (!selectedBatchId) {
       setBatchScopedJobs(null);
@@ -431,10 +432,9 @@ function DashboardContent() {
 
     const completedInBatch = (batchScopedJobs || []).filter((j) => j.status === "COMPLETED").length;
     const creditCost = Math.max(1, completedInBatch);
-    const creditCheck = consumeCredits(creditCost);
-    if (!creditCheck.allowed) {
+    if (billing.credits !== "Unlimited" && billing.credits < creditCost) {
       toast.error(
-        `Re-matching ${completedInBatch} candidate${completedInBatch === 1 ? "" : "s"} requires ${creditCost} credit${creditCost === 1 ? "" : "s"}, but you only have ${creditCheck.remaining} remaining.`
+        `Re-matching ${completedInBatch} candidate${completedInBatch === 1 ? "" : "s"} requires ${creditCost} credit${creditCost === 1 ? "" : "s"}, but you only have ${billing.credits} remaining.`
       );
       router.push("/pricing?reason=limit_reached");
       return;
@@ -473,6 +473,9 @@ function DashboardContent() {
         throw new Error(data.error || "Failed to attach Job Description.");
       }
 
+      // Deduct credits only after the server confirms the re-match was accepted
+      consumeCredits(creditCost);
+
       toast.success(
         `JD "${data.jobDescription.title}" attached! Re-matching ${data.queuedCount} verified candidate${data.queuedCount === 1 ? "" : "s"} (${creditCost} credit${creditCost === 1 ? "" : "s"} used).`,
         { id: toastId }
@@ -505,6 +508,7 @@ function DashboardContent() {
       const matchesSearch = name.includes(q) || email.includes(q);
       const matchesStatus = statusFilter === "ALL" || job.status === statusFilter;
       const matchesVerdict =
+        !hasActiveJd ||
         verdictFilter === "ALL" ||
         (job.jdMatch && job.jdMatch.verdict === verdictFilter);
       return matchesSearch && matchesStatus && matchesVerdict;
