@@ -229,6 +229,7 @@
       </div>
       <div class="meta-right">
         <div><strong>Batch:</strong> {{batchDateDay}} · {{batchTime}}</div>
+        {{#if jdTitle}}<div><strong>Target Role (JD):</strong> {{jdTitle}}</div>{{/if}}
         {{#if batchLabel}}<div><strong>Label:</strong> {{batchLabel}}</div>{{/if}}
         {{#if orgEmail}}<div><strong>Organization:</strong> {{orgEmail}}</div>{{/if}}
         <div><strong>Batch ID:</strong> <span style="font-family: monospace;">{{shortBatchId}}</span></div>
@@ -250,6 +251,16 @@
         <div class="kpi-value" style="color: #2563EB;">{{avgTrustScore}}%</div>
         <div class="kpi-label">Avg Trust Score</div>
       </div>
+      {{#if hasJd}}
+      <div class="kpi-card">
+        <div class="kpi-value" style="color: #4F46E5;">{{#if avgJdMatchScore}}{{avgJdMatchScore}}%{{else}}—{{/if}}</div>
+        <div class="kpi-label">Avg JD Fit</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-value" style="color: #15803D;">{{strongMatchCount}}</div>
+        <div class="kpi-label">Strong Matches</div>
+      </div>
+      {{else}}
       <div class="kpi-card">
         <div class="kpi-value" style="color: #15803D;">{{recommendedCount}}</div>
         <div class="kpi-label">Strong (≥75)</div>
@@ -258,7 +269,24 @@
         <div class="kpi-value" style="color: #DC2626;">{{highRiskCount}}</div>
         <div class="kpi-label">High Risk (&lt;55)</div>
       </div>
+      {{/if}}
     </div>
+
+    {{#if hasJd}}
+    <div class="section">
+      <div class="section-title">Target Job Description Requirements — {{jdTitle}}</div>
+      <div class="summary-box">
+        <div style="margin-bottom: 6px; font-weight: 600; color: #1B3A6B;">Evidence-Weighted Ranking Active (60% Proven JD Fit + 40% Forensic Trust)</div>
+        {{#if jdRequiredSkills.length}}
+        <div class="pill-wrap">
+          {{#each jdRequiredSkills}}
+            <span class="pill">{{this}}</span>
+          {{/each}}
+        </div>
+        {{/if}}
+      </div>
+    </div>
+    {{/if}}
 
     <!-- Executive Summary Narrative -->
     <div class="section">
@@ -316,16 +344,16 @@
 
     <!-- Ranked Candidate Leaderboard -->
     <div class="section">
-      <div class="section-title">Candidate Verification Leaderboard (Ranked by Trust Score)</div>
+      <div class="section-title">Candidate Verification Leaderboard ({{#if hasJd}}Ranked by Combined Fit &amp; Trust{{else}}Ranked by Trust Score{{/if}})</div>
       <table>
         <thead>
           <tr>
             <th style="width: 5%;">#</th>
-            <th style="width: 24%;">Candidate</th>
-            <th style="width: 14%;">GitHub</th>
-            <th style="width: 11%;">Score</th>
+            <th style="width: 22%;">Candidate</th>
+            <th style="width: 13%;">GitHub</th>
+            <th style="width: 16%;">{{#if hasJd}}Combined / Fit / Trust{{else}}Score{{/if}}</th>
             <th style="width: 13%;">Verdict</th>
-            <th style="width: 33%;">Summary &amp; Risk Notes</th>
+            <th style="width: 31%;">Summary &amp; Risk Notes</th>
           </tr>
         </thead>
         <tbody>
@@ -338,7 +366,10 @@
               </td>
               <td style="font-family: monospace; font-size: 7.5pt;">{{this.githubHandle}}</td>
               <td>
-                {{#if this.hasScore}}
+                {{#if this.hasJdMatch}}
+                  <div><span class="score-num" style="color: {{this.scoreColor}};">{{this.combinedScore}}</span><span class="cand-sub">/100</span></div>
+                  <div class="cand-sub">Fit: {{this.jdMatchScore}}% ({{this.verifiedMatchScore}}% verified) · Trust: {{this.trustScore}}%</div>
+                {{else if this.hasScore}}
                   <span class="score-num" style="color: {{this.scoreColor}};">{{this.trustScore}}</span><span class="cand-sub">/100</span>
                 {{else}}
                   <span class="cand-sub">—</span>

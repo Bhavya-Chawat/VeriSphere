@@ -19,6 +19,16 @@ export interface CachedBatchSummary {
   failedCount: number;
   analyzingCount: number;
   avgTrustScore: number | null;
+  jobDescription?: {
+    id: string;
+    title: string;
+    fileName?: string | null;
+    requiredSkills?: string[];
+  } | null;
+  matchedCount?: number;
+  avgJdMatchScore?: number | null;
+  avgCombinedScore?: number | null;
+  strongMatchCount?: number;
 }
 
 interface VerisphereState {

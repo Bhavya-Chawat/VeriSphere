@@ -211,4 +211,42 @@ export class GeminiProvider {
       `CANDIDATE DATA:\n${JSON.stringify(data)}`
     );
   }
+
+  public async parseJobDescription(
+    jdText: string,
+    systemPrompt: string,
+    onTrace?: (trace: any) => void
+  ): Promise<any> {
+    const userPrompt = `JOB DESCRIPTION:\n${compactResumeText(jdText, 9000)}`;
+    return await this.generateJsonWithFallback(systemPrompt, userPrompt, onTrace);
+  }
+
+  public async evaluateJdMatch(
+    payload: {
+      requirements: any;
+      resumeText: string;
+      githubMetrics: any;
+      semanticMatches: any[];
+      academicVerification: any[];
+      certificateValidityScore: number;
+      trustScore: number;
+      riskIndicators: any[];
+    },
+    systemPrompt: string,
+    onTrace?: (trace: any) => void
+  ): Promise<any> {
+    const compactPayload = {
+      jobRequirements: payload.requirements,
+      resumeText: compactResumeText(payload.resumeText, 6000),
+      githubMetrics: compactGithubForGemini(payload.githubMetrics),
+      semanticMatches: (payload.semanticMatches || []).slice(0, 30),
+      academicVerification: (payload.academicVerification || []).slice(0, 3),
+      certificateValidityScore: payload.certificateValidityScore,
+      trustScore: payload.trustScore,
+      riskIndicators: (payload.riskIndicators || []).slice(0, 12),
+    };
+    const userPrompt = `CANDIDATE EVIDENCE & JOB REQUIREMENTS:\n${JSON.stringify(compactPayload)}`;
+    return await this.generateJsonWithFallback(systemPrompt, userPrompt, onTrace);
+  }
 }
+

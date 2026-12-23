@@ -64,6 +64,32 @@ export function mapRelationalJobToLegacyShape(job: any): any {
     });
   }
 
+  // Deserialize jdMatch JSON columns into structured fields while preserving raw JSON
+  if (mapped.jdMatch) {
+    const jm = { ...mapped.jdMatch };
+    try {
+      jm.requirementMatches = jm.requirementMatchesJson ? JSON.parse(jm.requirementMatchesJson) : [];
+    } catch {
+      jm.requirementMatches = [];
+    }
+    try {
+      jm.tailoredInterviewQuestions = jm.interviewQuestionsJson ? JSON.parse(jm.interviewQuestionsJson) : [];
+    } catch {
+      jm.tailoredInterviewQuestions = [];
+    }
+    if (jm.jobDescription) {
+      const jd = { ...jm.jobDescription };
+      try {
+        jd.requirements = jd.requirementsJson ? JSON.parse(jd.requirementsJson) : null;
+      } catch {
+        jd.requirements = null;
+      }
+      jm.jobDescription = jd;
+    }
+    mapped.jdMatch = jm;
+  }
+
   return mapped;
 }
+
 

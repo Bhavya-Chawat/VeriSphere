@@ -12,6 +12,7 @@ import { ValidationError, ResourceNotFoundError } from "../../domain/entities";
 import { authMiddleware } from "../middleware/auth-middleware";
 import { mapRelationalJobToLegacyShape } from "../../application/services/report-mapper";
 import { extractIdentityFromResume } from "../../application/services/resume-identity-extractor";
+import { jdMatcherService } from "../../application/services/jd-matcher-service";
 import { prisma } from "../db/prisma-client";
 import { mongoEvidenceStore } from "../db/mongo-evidence-store";
 import multer from "multer";
@@ -110,16 +111,22 @@ export function createVerificationRouter(
 
   /**
    * POST /api/verification/intake/bulk
-   * Organization bulk resume upload: creates a single normalized VerificationBatch,
-   * auto-extracts candidate name, email, institutional email, and GitHub profile from
-   * each resume PDF, and queues verification jobs linked via batchId FK.
+   * Organization bulk resume upload: creates a single normalized VerificationBatch
+   * (with an optional JobDescription parsed from PDF/DOCX/TXT or pasted text),
+   * auto-extracts candidate identity from each resume PDF, and queues verification jobs.
    */
   router.post(
     "/intake/bulk",
-    upload.array("resumeFiles", 50),
+    upload.fields([
+      { name: "resumeFiles", maxCount: 50 },
+      { name: "jobDescriptionFile", maxCount: 1 },
+    ]),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const files = (req.files as Express.Multer.File[] | undefined) || [];
+        const uploadedFields = (req.files || {}) as Record<string, Express.Multer.File[]>;
+        const files = uploadedFields.resumeFiles || [];
+        const jdFile = uploadedFields.jobDescriptionFile?.[0];
+
         if (files.length === 0) {
           throw new ValidationError("Please upload at least one PDF resume for batch verification.");
         }
@@ -130,11 +137,32 @@ export function createVerificationRouter(
             ? req.body.label.trim().slice(0, 120)
             : null;
 
-        // 1. Create normalized VerificationBatch record
+        const rawJdText =
+          typeof req.body.jobDescriptionText === "string"
+            ? req.body.jobDescriptionText.trim()
+            : "";
+        const jdTitleOverride =
+          typeof req.body.jobDescriptionTitle === "string"
+            ? req.body.jobDescriptionTitle.trim()
+            : undefined;
+
+        // 0. Optional Job Description parsing (runs once per batch, reused across all candidates)
+        let createdJd: Awaited<ReturnType<typeof jdMatcherService.createJobDescription>> | null = null;
+        if (jdFile || rawJdText.length > 0) {
+          createdJd = await jdMatcherService.createJobDescription({
+            file: jdFile,
+            rawText: rawJdText,
+            titleOverride: jdTitleOverride,
+            orgEmail,
+          });
+        }
+
+        // 1. Create normalized VerificationBatch record (linked to optional JobDescription)
         const batch = await prisma.verificationBatch.create({
           data: {
             orgEmail,
-            label,
+            label: label || (createdJd ? createdJd.title : null),
+            jobDescriptionId: createdJd?.id || null,
           },
         });
 
@@ -188,6 +216,7 @@ export function createVerificationRouter(
               certificateAnalyses: [],
               batchId: batch.id,
               ownerEmail: orgEmail || undefined,
+              jobDescriptionId: createdJd?.id,
             } as any);
 
             createdJobs.push({
@@ -208,9 +237,12 @@ export function createVerificationRouter(
           }
         }
 
-        // Prevent empty orphan batch if all files failed (zero insertion anomaly)
+        // Prevent empty orphan batch / JD if all files failed (zero insertion anomaly)
         if (createdJobs.length === 0) {
           await prisma.verificationBatch.delete({ where: { id: batch.id } }).catch(() => {});
+          if (createdJd) {
+            await prisma.jobDescription.delete({ where: { id: createdJd.id } }).catch(() => {});
+          }
           return res.status(400).json({
             success: false,
             error: "None of the uploaded PDF resumes could be queued.",
@@ -225,9 +257,143 @@ export function createVerificationRouter(
             createdAt: batch.createdAt,
             orgEmail: batch.orgEmail,
             label: batch.label,
+            jobDescriptionId: batch.jobDescriptionId,
           },
+          jobDescription: createdJd
+            ? {
+                id: createdJd.id,
+                title: createdJd.title,
+                fileName: createdJd.fileName,
+                requirements: createdJd.requirements,
+                createdAt: createdJd.createdAt,
+              }
+            : null,
           jobs: createdJobs,
           failedFiles,
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  /**
+   * POST /api/verification/batches/:batchId/job-description
+   * Attaches or replaces a Job Description on an existing VerificationBatch and
+   * re-matches all completed candidates using their already-verified evidence (no GitHub re-scrape).
+   */
+  router.post(
+    "/batches/:batchId/job-description",
+    upload.single("jobDescriptionFile"),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { batchId } = req.params;
+        const batch = await prisma.verificationBatch.findUnique({
+          where: { id: batchId },
+          select: { id: true, orgEmail: true },
+        });
+        if (!batch) {
+          throw new ResourceNotFoundError("VerificationBatch", batchId);
+        }
+
+        const orgEmail = extractOwnerEmail(req) || batch.orgEmail;
+        const jdFile = req.file;
+        const rawJdText =
+          typeof req.body.jobDescriptionText === "string"
+            ? req.body.jobDescriptionText.trim()
+            : "";
+        const jdTitleOverride =
+          typeof req.body.jobDescriptionTitle === "string"
+            ? req.body.jobDescriptionTitle.trim()
+            : undefined;
+
+        const createdJd = await jdMatcherService.createJobDescription({
+          file: jdFile,
+          rawText: rawJdText,
+          titleOverride: jdTitleOverride,
+          orgEmail,
+        });
+
+        const dispatchResult = await jdMatcherService.matchBatchAgainstJd(
+          batchId,
+          createdJd.id
+        );
+
+        return res.status(202).json({
+          success: true,
+          batchId,
+          jobDescription: {
+            id: createdJd.id,
+            title: createdJd.title,
+            fileName: createdJd.fileName,
+            requirements: createdJd.requirements,
+            createdAt: createdJd.createdAt,
+          },
+          ...dispatchResult,
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  /**
+   * GET /api/verification/batches/:batchId/job-description
+   * Returns the Job Description attached to a batch along with parsed requirements and match progress.
+   */
+  router.get(
+    "/batches/:batchId/job-description",
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { batchId } = req.params;
+        const batch = await prisma.verificationBatch.findUnique({
+          where: { id: batchId },
+          include: {
+            jobDescription: true,
+            jobs: {
+              select: {
+                id: true,
+                status: true,
+                jdMatch: {
+                  select: {
+                    jobDescriptionId: true,
+                    jdMatchScore: true,
+                    combinedScore: true,
+                    verdict: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        if (!batch) {
+          throw new ResourceNotFoundError("VerificationBatch", batchId);
+        }
+
+        if (!batch.jobDescription) {
+          return res.status(200).json({ jobDescription: null, matchedCount: 0, totalCompleted: 0 });
+        }
+
+        let requirements = null;
+        try {
+          requirements = JSON.parse(batch.jobDescription.requirementsJson);
+        } catch {}
+
+        const completed = batch.jobs.filter((j) => j.status === "COMPLETED");
+        const matched = completed.filter(
+          (j) => j.jdMatch && j.jdMatch.jobDescriptionId === batch.jobDescriptionId
+        );
+
+        return res.status(200).json({
+          jobDescription: {
+            id: batch.jobDescription.id,
+            title: batch.jobDescription.title,
+            fileName: batch.jobDescription.fileName,
+            requirements,
+            createdAt: batch.jobDescription.createdAt,
+          },
+          totalCompleted: completed.length,
+          matchedCount: matched.length,
         });
       } catch (error) {
         next(error);
@@ -246,6 +412,14 @@ export function createVerificationRouter(
         where: ownerEmail ? { orgEmail: ownerEmail } : undefined,
         orderBy: { createdAt: "desc" },
         include: {
+          jobDescription: {
+            select: {
+              id: true,
+              title: true,
+              fileName: true,
+              requirementsJson: true,
+            },
+          },
           jobs: {
             select: {
               id: true,
@@ -253,6 +427,14 @@ export function createVerificationRouter(
               report: {
                 select: {
                   trustScore: true,
+                },
+              },
+              jdMatch: {
+                select: {
+                  jobDescriptionId: true,
+                  jdMatchScore: true,
+                  combinedScore: true,
+                  verdict: true,
                 },
               },
             },
@@ -273,6 +455,36 @@ export function createVerificationRouter(
               )
             : null;
 
+        const matchedJobs = b.jobDescriptionId
+          ? completedJobs.filter(
+              (j) => j.jdMatch && j.jdMatch.jobDescriptionId === b.jobDescriptionId
+            )
+          : [];
+        const avgJdMatchScore =
+          matchedJobs.length > 0
+            ? Math.round(
+                matchedJobs.reduce((acc, j) => acc + (j.jdMatch?.jdMatchScore || 0), 0) /
+                  matchedJobs.length
+              )
+            : null;
+        const avgCombinedScore =
+          matchedJobs.length > 0
+            ? Math.round(
+                matchedJobs.reduce((acc, j) => acc + (j.jdMatch?.combinedScore || 0), 0) /
+                  matchedJobs.length
+              )
+            : null;
+        const strongMatchCount = matchedJobs.filter(
+          (j) => j.jdMatch?.verdict === "STRONG_MATCH"
+        ).length;
+
+        let parsedReqs: any = null;
+        if (b.jobDescription?.requirementsJson) {
+          try {
+            parsedReqs = JSON.parse(b.jobDescription.requirementsJson);
+          } catch {}
+        }
+
         return {
           id: b.id,
           orgEmail: b.orgEmail,
@@ -283,6 +495,20 @@ export function createVerificationRouter(
           failedCount: failedJobs.length,
           analyzingCount: analyzingJobs.length,
           avgTrustScore,
+          jobDescription: b.jobDescription
+            ? {
+                id: b.jobDescription.id,
+                title: b.jobDescription.title,
+                fileName: b.jobDescription.fileName,
+                requiredSkills: Array.isArray(parsedReqs?.requiredSkills)
+                  ? parsedReqs.requiredSkills
+                  : [],
+              }
+            : null,
+          matchedCount: matchedJobs.length,
+          avgJdMatchScore,
+          avgCombinedScore,
+          strongMatchCount,
         };
       });
 
@@ -304,6 +530,7 @@ export function createVerificationRouter(
         const batch = await prisma.verificationBatch.findUnique({
           where: { id: batchId },
           include: {
+            jobDescription: true,
             jobs: {
               orderBy: { createdAt: "desc" },
               include: {
@@ -317,6 +544,7 @@ export function createVerificationRouter(
                     riskIndicators: true,
                   },
                 },
+                jdMatch: true,
               },
             },
           },
@@ -324,6 +552,17 @@ export function createVerificationRouter(
 
         if (!batch) {
           throw new ResourceNotFoundError("VerificationBatch", batchId);
+        }
+
+        const hasJd = Boolean(batch.jobDescription);
+        let jdRequiredSkills: string[] = [];
+        if (batch.jobDescription?.requirementsJson) {
+          try {
+            const parsedJd = JSON.parse(batch.jobDescription.requirementsJson);
+            if (Array.isArray(parsedJd?.requiredSkills)) {
+              jdRequiredSkills = parsedJd.requiredSkills.slice(0, 12);
+            }
+          } catch {}
         }
 
         const totalCandidates = batch.jobs.length;
@@ -336,6 +575,20 @@ export function createVerificationRouter(
                   completedCount
               )
             : 0;
+
+        const matchedJobs = hasJd
+          ? completedJobs.filter((j) => j.jdMatch && j.jdMatch.jobDescriptionId === batch.jobDescriptionId)
+          : [];
+        const avgJdMatchScore =
+          matchedJobs.length > 0
+            ? Math.round(
+                matchedJobs.reduce((acc, j) => acc + (j.jdMatch?.jdMatchScore || 0), 0) /
+                  matchedJobs.length
+              )
+            : null;
+        const strongMatchCount = matchedJobs.filter(
+          (j) => j.jdMatch?.verdict === "STRONG_MATCH"
+        ).length;
 
         const recommendedCount = completedJobs.filter(
           (j) => (j.report?.trustScore ?? 0) >= 75
@@ -387,21 +640,53 @@ export function createVerificationRouter(
           .slice(0, 6)
           .map(([type, count]) => ({ type, count }));
 
-        // Rank candidates by trustScore descending
+        // Rank candidates by combinedScore when JD is attached, else trustScore descending
         const rankedJobs = [...batch.jobs].sort((a, b) => {
-          const scoreA = a.status === "COMPLETED" ? a.report?.trustScore ?? -1 : -2;
-          const scoreB = b.status === "COMPLETED" ? b.report?.trustScore ?? -1 : -2;
+          const scoreA =
+            a.status === "COMPLETED"
+              ? hasJd && a.jdMatch
+                ? a.jdMatch.combinedScore
+                : a.report?.trustScore ?? -1
+              : -2;
+          const scoreB =
+            b.status === "COMPLETED"
+              ? hasJd && b.jdMatch
+                ? b.jdMatch.combinedScore
+                : b.report?.trustScore ?? -1
+              : -2;
           return scoreB - scoreA;
         });
 
         const candidates = rankedJobs.map((job, idx) => {
           const hasScore = job.status === "COMPLETED" && job.report?.trustScore != null;
           const score = job.report?.trustScore ?? 0;
+          const jm =
+            hasJd && job.jdMatch && job.jdMatch.jobDescriptionId === batch.jobDescriptionId
+              ? job.jdMatch
+              : null;
           let verdictLabel: string = String(job.status);
           let verdictClass = "badge-gray";
           let scoreColor = "#6B7280";
 
-          if (hasScore) {
+          if (jm) {
+            if (jm.verdict === "STRONG_MATCH") {
+              verdictLabel = "Strong Match";
+              verdictClass = "badge-green";
+              scoreColor = "#16A34A";
+            } else if (jm.verdict === "GOOD_FIT_VERIFY_CLAIMS") {
+              verdictLabel = "Verify Claims";
+              verdictClass = "badge-amber";
+              scoreColor = "#D97706";
+            } else if (jm.verdict === "PARTIAL_MATCH") {
+              verdictLabel = "Partial Match";
+              verdictClass = "badge-blue";
+              scoreColor = "#2563EB";
+            } else {
+              verdictLabel = "Low Match";
+              verdictClass = "badge-red";
+              scoreColor = "#DC2626";
+            }
+          } else if (hasScore) {
             if (score >= 75) {
               verdictLabel = "Strong Hire";
               verdictClass = "badge-green";
@@ -428,7 +713,7 @@ export function createVerificationRouter(
             : "Not found";
 
           const summaryText =
-            job.report?.findingsSummary ||
+            (jm?.fitSummary ? jm.fitSummary : job.report?.findingsSummary) ||
             (job.status === "FAILED"
               ? `Verification failed: ${job.errorMsg || "Upstream error"}`
               : "Verification still processing.");
@@ -440,6 +725,11 @@ export function createVerificationRouter(
             githubHandle: ghHandle,
             hasScore,
             trustScore: score,
+            hasJdMatch: Boolean(jm),
+            jdMatchScore: jm?.jdMatchScore ?? null,
+            verifiedMatchScore: jm?.verifiedMatchScore ?? null,
+            claimedOnlyScore: jm?.claimedOnlyScore ?? null,
+            combinedScore: jm?.combinedScore ?? null,
             scoreColor,
             verdictLabel,
             verdictClass,
@@ -465,6 +755,18 @@ export function createVerificationRouter(
         const executiveOverview =
           completedCount === 0
             ? `This batch contains ${totalCandidates} candidate resume(s) uploaded on ${batchDateDay}. Verification results are currently pending or incomplete.`
+            : hasJd
+            ? `Out of ${totalCandidates} candidate resume(s) evaluated for "${batch.jobDescription?.title}", ${completedCount} completed forensic verification (Avg Trust: ${avgTrustScore}/100${
+                avgJdMatchScore != null ? `, Avg Evidence-Backed JD Match: ${avgJdMatchScore}/100` : ""
+              }). ${strongMatchCount} candidate(s) achieved Strong Match status.${
+                topCandidate
+                  ? ` Top-ranked candidate: ${topCandidate.name} (${
+                      topCandidate.combinedScore != null
+                        ? `Combined ${topCandidate.combinedScore}/100`
+                        : `Trust ${topCandidate.trustScore}/100`
+                    }).`
+                  : ""
+              }`
             : `Out of ${totalCandidates} candidate resume(s) in this batch, ${completedCount} completed forensic verification with an overall average Trust Score of ${avgTrustScore}/100. ${recommendedCount} candidate(s) achieved Strong Hire credibility (≥75), ${moderateCount} require targeted follow-up review (55–74), and ${highRiskCount} were flagged as High Risk (<55).${
                 topCandidate
                   ? ` Top-ranked candidate: ${topCandidate.name} (${topCandidate.trustScore}/100).`
@@ -487,6 +789,11 @@ export function createVerificationRouter(
           orgEmail: batch.orgEmail,
           shortBatchId: batch.id.slice(0, 8).toUpperCase(),
           generatedAt: new Date().toLocaleString("en-IN"),
+          hasJd,
+          jdTitle: batch.jobDescription?.title || null,
+          jdRequiredSkills,
+          avgJdMatchScore,
+          strongMatchCount,
           totalCandidates,
           completedCount,
           avgTrustScore,
@@ -744,6 +1051,20 @@ export function createVerificationRouter(
             select: {
               id: true,
               trustScore: true,
+            },
+          },
+          jdMatch: {
+            select: {
+              id: true,
+              jobDescriptionId: true,
+              jdMatchScore: true,
+              verifiedMatchScore: true,
+              claimedOnlyScore: true,
+              combinedScore: true,
+              verdict: true,
+              matchedRequiredCount: true,
+              totalRequiredCount: true,
+              missingCriticalSkills: true,
             },
           },
         },

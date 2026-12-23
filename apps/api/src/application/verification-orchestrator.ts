@@ -10,6 +10,7 @@ import { parsePdfBuffer, verifyAcademicProfile } from '@verisphere/forensics-eng
 import { prisma } from '../infrastructure/db/prisma-client';
 import { mongoEvidenceStore } from '../infrastructure/db/mongo-evidence-store';
 import { verificationQueue } from './services/verification-queue';
+import { jdMatcherService } from './services/jd-matcher-service';
 import fs from 'fs';
 import crypto from 'crypto';
 
@@ -573,7 +574,8 @@ export class VerificationOrchestrator {
     resumeFileUrl?: string,
     certificateAnalyses?: any[],
     resumeBuffer?: Buffer,
-    preParsedText?: string
+    preParsedText?: string,
+    jobDescriptionId?: string
   ): Promise<void> {
     verificationQueue.enqueue(`Job ${jobId}`, async () => {
       try {
@@ -581,10 +583,16 @@ export class VerificationOrchestrator {
         console.log(`[Orchestrator] Starting pipeline for Job ${jobId}`);
         console.log(`[Orchestrator] ═══════════════════════════════════════`);
         
-        await prisma.verificationJob.update({
+        const updatedJob = await prisma.verificationJob.update({
           where: { id: jobId },
-          data: { status: "ANALYZING" }
+          data: { status: "ANALYZING" },
+          include: {
+            batch: {
+              select: { jobDescriptionId: true }
+            }
+          }
         });
+        const resolvedJdId = jobDescriptionId || updatedJob.batch?.jobDescriptionId || undefined;
 
         const candidateRecord = await prisma.candidate.findUnique({
           where: { id: candidateId }
@@ -781,6 +789,19 @@ export class VerificationOrchestrator {
           certificateAnalyses,
           riskIndicatorsFromCerts
         );
+
+        // --- STEP 8 (Optional, Fail-Open): Evidence-Weighted Job Description Matching ---
+        if (resolvedJdId) {
+          try {
+            console.log(`[Orchestrator] STEP 8: Running evidence-weighted JD match against JD ${resolvedJdId}...`);
+            await jdMatcherService.scoreJobAgainstJd(jobId, resolvedJdId);
+          } catch (jdErr: any) {
+            console.warn(
+              `[Orchestrator] STEP 8 (JD Match) failed softly for Job ${jobId}:`,
+              jdErr?.message || jdErr
+            );
+          }
+        }
       } catch (error: any) {
         console.error(`[Orchestrator] ❌ Pipeline failed for Job ${jobId}:`, error);
         try {

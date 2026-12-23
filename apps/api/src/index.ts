@@ -81,7 +81,32 @@ const mockJobRepo = {
     const job = await prisma.verificationJob.findUnique({
       where: { id },
       include: {
-        batch: true,
+        batch: {
+          include: {
+            jobDescription: {
+              select: {
+                id: true,
+                title: true,
+                fileName: true,
+                requirementsJson: true,
+                createdAt: true,
+              },
+            },
+          },
+        },
+        jdMatch: {
+          include: {
+            jobDescription: {
+              select: {
+                id: true,
+                title: true,
+                fileName: true,
+                requirementsJson: true,
+                createdAt: true,
+              },
+            },
+          },
+        },
         report: {
           include: {
             riskIndicators: true,
