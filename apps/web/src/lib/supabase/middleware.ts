@@ -110,7 +110,15 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  await supabase.auth.getUser();
+  try {
+    await Promise.race([
+      supabase.auth.getUser(),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch (err) {
+    console.warn("[Middleware] Supabase session refresh skipped (network/timeout):", err instanceof Error ? err.message : String(err));
+    return supabaseResponse;
+  }
 
   return refreshedResponse;
 }
